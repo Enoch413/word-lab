@@ -9,13 +9,14 @@ fs.mkdirSync(path.join(appTarget,'vendor'),{recursive:true});
 for(const file of ['styles.css','vendor/html2canvas.min.js','vendor/jspdf.umd.min.js']) fs.copyFileSync(path.join(appRoot,file),path.join(appTarget,file));
 const source=fs.readFileSync(path.join(appRoot,'app.js'),'utf8');
 const fixtureVersion=require('node:crypto').createHash('sha256').update(source).update(fs.readFileSync(path.join(appTarget,'styles.css'))).digest('hex').slice(0,12);
-const wanted=['buildSheetPages','buildAnswerSheetPages','buildPrintablePages','buildPrintablePage','buildMatchingPrintablePage','paginatePrintablePages','renderSheetColumn','getPromptAndAnswer','splitIntoColumns','chunkItems','escapeHtml','renderPagesToPdfBuffer','waitForLayout','hasNativeHost','withOutputLock','createZipArchive','normalizeZipPath','toUint8Array','computeCrc32','getCrc32Table','getDosDateTime'];
+const wanted=['buildSheetPages','buildAnswerSheetPages','buildPrintablePages','buildPrintablePage','buildMatchingPrintablePage','paginatePrintablePages','renderSheetColumn','splitMeaningByPartOfSpeech','normalizeCell','getPromptAndAnswer','splitIntoColumns','chunkItems','escapeHtml','renderPagesToPdfBuffer','waitForLayout','hasNativeHost','withOutputLock','createZipArchive','normalizeZipPath','toUint8Array','computeCrc32','getCrc32Table','getDosDateTime'];
 const functions=wanted.map(name=>{
   const match=source.match(new RegExp('(?:async )?function '+name+'\\([^]*?(?=\\n(?:async )?function |$)'));
   if(!match) throw new Error(name);
   return match[0];
 }).join('\n');
 fs.writeFileSync(path.join(appTarget,'app.js'),`const PRINTABLE_ITEMS_PER_PAGE=50;
+const DEFAULT_SETTINGS={meaningMode:'single'};
 const elements={renderStage:document.getElementById('render-stage')};
 ${functions}
 const mediaRules=Array.from(document.styleSheets).filter(sheet=>sheet.href?.split('?')[0].endsWith('styles.css')).flatMap(sheet=>Array.from(sheet.cssRules)).filter(rule=>rule.media);
@@ -49,6 +50,9 @@ document.getElementById('run').onclick=async()=>{
     const cases=[
       {name:'normal-quiz',count:50,mode:'word-to-meaning',answer:false,long:false,expectedPages:1},
       {name:'normal-answer',count:50,mode:'meaning-to-word',answer:true,long:false,expectedPages:1},
+      {name:'pos-quiz-50',count:50,mode:'word-to-meaning',answer:false,pos:true,minPages:2},
+      {name:'pos-answer-long-50',count:50,mode:'word-to-meaning',answer:true,pos:true,long:true,minPages:2},
+      {name:'pos-reverse-50',count:50,mode:'meaning-to-word',answer:false,pos:true,expectedPages:1},
       {name:'mixed-answer-50',count:50,mode:'word-to-meaning',answer:true,mixed:true,expectedPages:1},
       {name:'normal-quiz-100',count:100,mode:'word-to-meaning',answer:false,long:false,expectedPages:2},
       {name:'normal-answer-100',count:100,mode:'word-to-meaning',answer:true,long:false,expectedPages:2},
@@ -57,8 +61,8 @@ document.getElementById('run').onclick=async()=>{
     ];
     for(const item of cases){
       result.textContent='검사 중: '+item.name;
-      const items=Array.from({length:item.count},(_,index)=>({word:'word'+index,meaning:item.long?'아주 긴 뜻과 설명 '.repeat(18):item.mixed?'뜻과 설명 '.repeat(index%7===0?8:2):'뜻'+index}));
-      const options={className:'검사반',sessionNumber:1,items,quizMode:item.mode,dateLabel:'2030.01.02'};
+      const items=Array.from({length:item.count},(_,index)=>({word:'word'+index,meaning:item.pos?item.long?'[명] '+'명사 뜻과 설명 '.repeat(6)+'[동] '+'동사 뜻과 설명 '.repeat(6)+'[형] '+'형용사 뜻과 설명 '.repeat(6):'[형] 늦은; [부] 늦게':item.long?'아주 긴 뜻과 설명 '.repeat(18):item.mixed?'뜻과 설명 '.repeat(index%7===0?8:2):'뜻'+index}));
+      const options={className:'검사반',sessionNumber:1,items,quizMode:item.mode,meaningMode:item.pos?'all-pos':'single',dateLabel:'2030.01.02'};
       const layouts=[];
       for(const answerKey of [false,true]){
         const candidate=answerKey?buildAnswerSheetPages(options):buildSheetPages(options);
@@ -81,7 +85,7 @@ document.getElementById('run').onclick=async()=>{
       const printed=Array.from(elements.renderStage.querySelectorAll('.sheet-page'));
       const numbers=printed.flatMap(page=>Array.from(page.querySelectorAll('.sheet-num'),node=>Number(node.textContent.replace('.',''))));
       const heights=printed.map(page=>page.getBoundingClientRect().height);
-      if(item.count===50){
+      if(item.count===50 && printed.length===1){
         const page=printed[0];
         const bottoms=Array.from(page.querySelectorAll('.sheet-column'),column=>column.lastElementChild.getBoundingClientRect().bottom);
         const footer=page.querySelector('.sheet-footer');
@@ -92,6 +96,9 @@ document.getElementById('run').onclick=async()=>{
       if(heights.some(height=>height>1123)) throw new Error(item.name+': page overflow');
       findings.push({name:item.name,pages:printed.length,entries:numbers.length,heights,bytes:bytes.byteLength});
       if(item.expectedPages && printed.length!==item.expectedPages) throw new Error(item.name+': expected '+item.expectedPages+' pages, got '+printed.length);
+      if(item.minPages && printed.length<item.minPages) throw new Error(item.name+': expected multiple pages');
+      const blanks=printed.reduce((total,page)=>total+page.querySelectorAll('.sheet-pos-blank').length,0);
+      if(item.pos && item.mode==='word-to-meaning' && !item.answer && blanks!==item.count*2)throw new Error(item.name+': wrong POS blank count');
       const link=document.createElement('a');link.download=item.name+'.pdf';link.textContent=item.name+' PDF';link.href=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));link.style.display='block';document.getElementById('files').appendChild(link);
       if(item.name==='long-answer-100') document.getElementById('preview').appendChild(printed[0].cloneNode(true));
     }

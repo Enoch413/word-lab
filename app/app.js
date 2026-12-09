@@ -25,6 +25,7 @@ const CLASS_PRESET_CONFIG = [
 const DEFAULT_SETTINGS = {
   questionCount: 50,
   sessionCount: 3,
+  meaningMode: "single",
 };
 
 const state = {
@@ -891,6 +892,7 @@ function cacheElements() {
   elements.pickFolderBtn = document.getElementById("pick-folder-btn");
   elements.generateBtn = document.getElementById("generate-btn");
   elements.questionCountInput = document.getElementById("question-count");
+  elements.meaningModeInput = document.getElementById("meaning-mode");
   elements.questionCountValidation = document.getElementById("question-count-validation");
   elements.sessionCountInput = document.getElementById("session-count-input");
   elements.sessionCountDisplay = document.getElementById("session-count-display");
@@ -971,6 +973,11 @@ function bindGlobalEvents() {
   });
 
   elements.questionCountInput.addEventListener("input", () => {
+    persistState();
+    updateSummary();
+  });
+
+  elements.meaningModeInput.addEventListener("change", () => {
     persistState();
     updateSummary();
   });
@@ -1106,6 +1113,7 @@ function applySettings(settings) {
     DEFAULT_SETTINGS.questionCount
   );
   setSessionCount(merged.sessionCount);
+  elements.meaningModeInput.value = normalizeMeaningMode(merged.meaningMode);
 }
 
 function normalizeSavedState(saved) {
@@ -1165,6 +1173,10 @@ function normalizeQuizMode(value, fallback = DEFAULT_CLASS_QUIZ_MODE) {
     : normalizedFallback;
 }
 
+function normalizeMeaningMode(value) {
+  return value === "all-pos" ? "all-pos" : DEFAULT_SETTINGS.meaningMode;
+}
+
 function persistState() {
   if (!state.inputEditable) return false;
   state.localRevision += 1;
@@ -1198,6 +1210,7 @@ function getSettings() {
       DEFAULT_SETTINGS.questionCount
     ),
     sessionCount: getSessionCount(),
+    meaningMode: normalizeMeaningMode(elements.meaningModeInput.value),
   };
 }
 
@@ -1269,6 +1282,7 @@ function normalizeSnapshotImport(snapshot) {
       snapshot.settings.questionCount < 5 || snapshot.settings.questionCount > 100 ||
       !Number.isInteger(snapshot.settings.sessionCount) ||
       snapshot.settings.sessionCount < 1 || snapshot.settings.sessionCount > 5 ||
+      (snapshot.settings.meaningMode !== undefined && !["single", "all-pos"].includes(snapshot.settings.meaningMode)) ||
       !CLASS_PRESET_CONFIG.some((preset) => preset.id === snapshot.activePresetId) ||
       !isRecord(snapshot.presets)) {
     throw new Error("복원 파일의 설정 또는 반 그룹 형식이 올바르지 않습니다.");
@@ -1357,7 +1371,8 @@ function prepareStateReplacement(message) {
   const hasInput = Object.values(snapshot.presets).some((preset) =>
     preset.teacherName.trim() || preset.classes.some((item) => item.className.trim() || item.rawText.trim())
   ) || snapshot.settings.questionCount !== DEFAULT_SETTINGS.questionCount ||
-    snapshot.settings.sessionCount !== DEFAULT_SETTINGS.sessionCount;
+    snapshot.settings.sessionCount !== DEFAULT_SETTINGS.sessionCount ||
+    normalizeMeaningMode(snapshot.settings.meaningMode) !== DEFAULT_SETTINGS.meaningMode;
   if (hasInput && !window.confirm(`${message}\n직전 입력은 이 탭을 닫거나 새로고침하기 전까지 되돌릴 수 있습니다.`)) {
     return false;
   }
@@ -1817,7 +1832,7 @@ function normalizeMeaningCell(text) {
 function looksLikeExampleText(text) {
   const value = normalizeCell(text);
 
-  if (!value || !/[A-Za-z]/.test(value)) {
+  if (!value || !/[A-Za-z]/.test(value) || containsKorean(value)) {
     return false;
   }
 
@@ -1969,6 +1984,15 @@ function validateClassModels(classModels, settings, options = {}) {
       return;
     }
     names.set(folderKey, true);
+
+    if (settings.meaningMode === "all-pos" && model.quizMode === "word-to-meaning") {
+      for (const entry of model.parsed.entries) {
+        const missing = splitMeaningByPartOfSpeech(entry.meaning).filter((group) => !group.meaning);
+        if (missing.length) {
+          messages.push({ type: "error", text: `${label}: ${entry.word}의 ${missing.map((group) => `[${group.part}]`).join(", ")} 뜻이 비어 있습니다. 품사별 뜻을 입력해 주세요.`, classIndex, field: "rawText" });
+        }
+      }
+    }
 
     const questionCount = getEffectiveQuestionCount(model, settings);
 
@@ -2456,6 +2480,7 @@ async function handleGenerate() {
             sessionNumber,
             items,
             quizMode: model.quizMode,
+            meaningMode: settings.meaningMode,
             dateLabel,
           });
 
@@ -2478,6 +2503,7 @@ async function handleGenerate() {
             sessionNumber,
             items,
             quizMode: model.quizMode,
+            meaningMode: settings.meaningMode,
             dateLabel,
           });
 
@@ -2723,6 +2749,7 @@ function buildSheetPages({
   sessionNumber,
   items,
   quizMode,
+  meaningMode = DEFAULT_SETTINGS.meaningMode,
   dateLabel,
 }) {
   return buildPrintablePages({
@@ -2730,6 +2757,7 @@ function buildSheetPages({
     sessionNumber,
     items,
     quizMode,
+    meaningMode,
     dateLabel,
     answerKey: false,
   });
@@ -2740,6 +2768,7 @@ function buildAnswerSheetPages({
   sessionNumber,
   items,
   quizMode,
+  meaningMode = DEFAULT_SETTINGS.meaningMode,
   dateLabel,
 }) {
   return buildPrintablePages({
@@ -2747,6 +2776,7 @@ function buildAnswerSheetPages({
     sessionNumber,
     items,
     quizMode,
+    meaningMode,
     dateLabel,
     answerKey: true,
   });
@@ -2757,6 +2787,7 @@ function buildPrintablePages({
   sessionNumber,
   items,
   quizMode,
+  meaningMode,
   dateLabel,
   answerKey,
 }) {
@@ -2768,6 +2799,7 @@ function buildPrintablePages({
     sessionNumber,
     items: pageItems,
     quizMode,
+    meaningMode,
     dateLabel,
     answerKey,
     itemStartIndex: index * PRINTABLE_ITEMS_PER_PAGE,
@@ -2782,6 +2814,7 @@ function buildPrintablePage({
   sessionNumber,
   items,
   quizMode,
+  meaningMode = DEFAULT_SETTINGS.meaningMode,
   dateLabel,
   answerKey,
   itemStartIndex = 0,
@@ -2793,7 +2826,7 @@ function buildPrintablePage({
   const columns = splitIntoColumns(items, columnCount);
   let offset = itemStartIndex;
   const columnMarkup = columns.map((column) => {
-    const markup = renderSheetColumn(column, offset, quizMode, { answerKey });
+    const markup = renderSheetColumn(column, offset, quizMode, { answerKey, meaningMode });
     offset += column.length;
     return markup;
   });
@@ -2856,7 +2889,9 @@ function buildPrintablePage({
       <div class="sheet-info-card">
         <span>출제</span>
         <strong>${escapeHtml(
-          quizMode === "word-to-meaning" ? "영단어 -> 뜻" : "뜻 -> 영단어"
+          quizMode === "word-to-meaning"
+            ? meaningMode === "all-pos" ? "영단어 -> 뜻 (품사별)" : "영단어 -> 뜻"
+            : "뜻 -> 영단어"
         )}</strong>
       </div>
       <div class="sheet-info-card">
@@ -2876,13 +2911,14 @@ function buildPrintablePage({
     </footer>
   `;
 
-  page._printOptions = { className, sessionNumber, items, quizMode, dateLabel, answerKey, itemStartIndex, totalItemCount, pageNumber, pageCount };
+  page._printOptions = { className, sessionNumber, items, quizMode, meaningMode, dateLabel, answerKey, itemStartIndex, totalItemCount, pageNumber, pageCount };
   return page;
 }
 
 function buildMatchingPrintablePage(options) {
   let selectedPage;
-  for (const compact of [false, true]) {
+  const allParts = options.meaningMode === "all-pos" && options.quizMode === "word-to-meaning";
+  for (const compact of allParts ? [false] : [false, true]) {
     const pair = [false, true].map((answerKey) => buildPrintablePage({ ...options, answerKey }));
     pair.forEach((page) => {
       if (compact) page.classList.add("sheet-page-compact");
@@ -2919,7 +2955,9 @@ function paginatePrintablePages(pages) {
     const fits = singlePage.getBoundingClientRect().height <= 1123;
     singlePage.remove();
     if (fits) return [singlePage];
-    throw new Error(`${options.className}: ${options.items.length}문항의 단어·뜻이 길어 한 페이지에 들어가지 않습니다. 한 문항의 긴 설명을 줄이거나 문항 수를 줄여 주세요. 글자를 축소하거나 내용을 자르지 않았습니다.`);
+    if (options.meaningMode !== "all-pos" || options.quizMode !== "word-to-meaning") {
+      throw new Error(`${options.className}: ${options.items.length}문항의 단어·뜻이 길어 한 페이지에 들어가지 않습니다. 한 문항의 긴 설명을 줄이거나 문항 수를 줄여 주세요. 글자를 축소하거나 내용을 자르지 않았습니다.`);
+    }
   }
   let offset = 0;
   while (offset < options.items.length) {
@@ -2949,15 +2987,25 @@ function paginatePrintablePages(pages) {
 }
 
 function renderSheetColumn(entries, baseIndex, quizMode, options = {}) {
-  const { answerKey = false } = options;
+  const { answerKey = false, meaningMode = DEFAULT_SETTINGS.meaningMode } = options;
   return `
     <div class="sheet-column">
       ${entries
         .map((entry, index) => {
           const { prompt, answer } = getPromptAndAnswer(entry, quizMode);
-          const answerMarkup = answerKey
+          const groups = meaningMode === "all-pos" && quizMode === "word-to-meaning"
+            ? splitMeaningByPartOfSpeech(entry.meaning)
+            : [];
+          const missing = groups.find((group) => !group.meaning);
+          if (missing) throw new Error(`${entry.word}: [${missing.part}] 뜻이 비어 있습니다.`);
+          let answerMarkup = answerKey
             ? `<div class="sheet-answer-text">${escapeHtml(answer)}</div>`
             : `<div class="sheet-answer-line"></div>`;
+          if (groups.length) {
+            answerMarkup = answerKey
+              ? `<div class="sheet-answer-text">${escapeHtml(groups.map((group) => `[${group.part}] ${group.meaning}`).join("; "))}</div>`
+              : `<div class="sheet-pos-fields">${groups.map((group) => `<span class="sheet-pos-field">${escapeHtml(`[${group.part}]`)} <span class="sheet-pos-blank"></span></span>`).join("; ")}</div>`;
+          }
           return `
             <div class="sheet-row">
               <div class="sheet-row-top">
@@ -2971,6 +3019,24 @@ function renderSheetColumn(entries, baseIndex, quizMode, options = {}) {
         .join("")}
     </div>
   `;
+}
+
+function splitMeaningByPartOfSpeech(meaning) {
+  const text = String(meaning || "");
+  const parts = new Set(["명", "동", "형", "부", "전", "접", "대", "감", "관", "수", "조", "구", "숙", "표현"]);
+  const markers = Array.from(text.matchAll(/\[([^\[\]]+)\]/g))
+    .filter((match) => match[1].split("/").every((part) => parts.has(part.trim())));
+  const groups = new Map();
+  markers.forEach((match, index) => {
+    const prefix = index === 0 ? text.slice(0, match.index) : "";
+    const value = normalizeCell(`${prefix} ${text.slice(match.index + match[0].length, markers[index + 1]?.index ?? text.length)}`)
+      .replace(/[;；/]\s*$/, "").trim();
+    for (const part of match[1].split("/").map((name) => name.trim())) {
+      if (!groups.has(part)) groups.set(part, []);
+      if (value && !groups.get(part).includes(value)) groups.get(part).push(value);
+    }
+  });
+  return Array.from(groups, ([part, values]) => ({ part, meaning: values.join("; ") }));
 }
 
 function getPromptAndAnswer(entry, quizMode) {

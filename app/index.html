@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Lexend:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261020-print-layout-2">
+  <link rel="stylesheet" href="./styles.css?v=20261204-pos-mode-1">
 </head>
 <body>
   <div id="header">
@@ -46,6 +46,17 @@
               <div id="save-root-status" aria-live="polite">미연결</div>
               <button class="btn btn-blue" type="button" id="pick-folder-btn">저장 폴더 연결</button>
             </div>
+          </div>
+        </section>
+
+        <section class="control-card">
+          <div class="field-block">
+            <label class="field-title" for="meaning-mode">뜻 작성 방식</label>
+            <select class="text-input" id="meaning-mode" aria-describedby="meaning-mode-help">
+              <option value="single">뜻 하나만 보기 (기존)</option>
+              <option value="all-pos">모든 품사 보기</option>
+            </select>
+            <p class="field-help" id="meaning-mode-help">영→한 시험지에 적용됩니다. 모든 품사에서는 [형] ___ ; [부] ___처럼 품사마다 뜻을 하나씩 쓰며, 필요하면 여러 페이지로 나눕니다.</p>
           </div>
         </section>
 
@@ -215,6 +226,6 @@
   <script src="./vendor/html2canvas.min.js"></script>
   <script src="./vendor/jspdf.umd.min.js"></script>
   <script src="./firebase-config.js"></script>
-  <script src="./app.js?v=20261020-print-layout-2"></script>
+  <script src="./app.js?v=20261204-pos-mode-1"></script>
 </body>
 </html>

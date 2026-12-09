@@ -62,3 +62,24 @@ test('50 oversized entries fail clearly instead of clipping, shrinking or produc
   const {run}=app(50,true);
   assert.throws(()=>run('paginatePrintablePages([buildPrintablePage({...options,answerKey:false})])'),/한 페이지|한 쪽/);
 });
+
+test('all-POS mode may split 50 questions across matching pages without compacting text or spacing',()=>{
+  const {run}=app(50,true);
+  run(`options.meaningMode='all-pos'`);
+  const quiz=run('paginatePrintablePages([buildPrintablePage({...options,answerKey:false})])');
+  const key=run('paginatePrintablePages([buildPrintablePage({...options,answerKey:true})])');
+  assert.ok(quiz.length>1);
+  const partitions=pages=>Array.from(pages,p=>Array.from(p._printOptions.items,item=>item.word));
+  assert.deepEqual(partitions(quiz),partitions(key));
+  assert.deepEqual(partitions(quiz).flat(),Array.from({length:50},(_,i)=>'word'+i));
+  for(const page of [...quiz,...key]){
+    assert.equal(page.compact,false);
+    assert.ok(page.getBoundingClientRect().height<=1123);
+  }
+});
+
+test('all-POS mode still rejects a single unprintably tall item',()=>{
+  const {run}=app(1,true);
+  run(`options.meaningMode='all-pos';items[0].answerHeight=3000`);
+  assert.throws(()=>run('paginatePrintablePages([buildPrintablePage({...options,answerKey:false})])'),/한 문항|인쇄 영역/);
+});

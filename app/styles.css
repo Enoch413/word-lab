@@ -121,7 +121,8 @@ body::after{
 
 button,
 input,
-textarea{
+textarea,
+select{
   font:inherit;
 }
 
@@ -351,6 +352,13 @@ button{
   display:grid;
   grid-template-columns:1fr;
   gap:18px;
+}
+
+.field-help{
+  margin:0;
+  color:var(--ink-soft);
+  font-size:.8rem;
+  line-height:1.6;
 }
 
 .field-block{
@@ -1242,6 +1250,27 @@ button{
   overflow-wrap:anywhere;
 }
 
+.sheet-pos-fields{
+  margin-top:8px;
+  font-size:.72rem;
+  line-height:1.9;
+  color:var(--ink-soft);
+}
+
+.sheet-pos-field{
+  display:inline-flex;
+  align-items:baseline;
+  gap:4px;
+  white-space:nowrap;
+}
+
+.sheet-pos-blank{
+  display:inline-block;
+  width:96px;
+  height:16px;
+  border-bottom:1.3px solid rgba(23,19,14,.6);
+}
+
 .sheet-name-line{
   width:100%;
   margin-top:8px;
@@ -1305,7 +1334,8 @@ button{
 }
 
 .sheet-page-compact .sheet-answer-text,
-.sheet-page-compact .sheet-answer-line{
+.sheet-page-compact .sheet-answer-line,
+.sheet-page-compact .sheet-pos-fields{
   margin-top:4px;
 }
 
@@ -1343,7 +1373,8 @@ button{
   flex:1;
 }
 
-.sheet-page-filled .sheet-answer-line{
+.sheet-page-filled .sheet-answer-line,
+.sheet-page-filled .sheet-pos-fields{
   margin-top:auto;
 }
 
