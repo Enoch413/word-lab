@@ -794,7 +794,7 @@ button{
 .vocabulary-controls{
   display:flex;
   flex-wrap:wrap;
-  align-items:end;
+  align-items:start;
   gap:12px;
   margin-bottom:18px;
 }
@@ -802,6 +802,58 @@ button{
 .vocabulary-controls .field-block{
   flex:1 1 160px;
   max-width:240px;
+}
+
+.vocabulary-picker{
+  flex:1 1 280px;
+  min-width:0;
+}
+
+.vocabulary-summary{
+  padding:12px 14px;
+  border:1px solid var(--border);
+  border-radius:14px;
+  min-height:44px;
+  cursor:pointer;
+  font-weight:800;
+}
+
+.vocabulary-count{
+  margin-inline-start:8px;
+  font-size:.85rem;
+  font-weight:600;
+}
+
+.vocabulary-days{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(72px,1fr));
+  gap:8px;
+  margin-top:10px;
+}
+
+.vocabulary-day-btn{
+  min-height:44px;
+  padding:4px;
+  border:1px solid var(--border);
+  border-radius:10px;
+  background:#fff;
+  color:var(--blue);
+  cursor:pointer;
+  font:inherit;
+  font-size:.8rem;
+  font-weight:800;
+  white-space:nowrap;
+}
+
+.vocabulary-day-btn[aria-pressed="true"]{
+  background:var(--green);
+  border-color:var(--green);
+  color:#fff;
+}
+
+.vocabulary-day-btn:disabled{
+  cursor:default;
+  opacity:.65;
 }
 
 .vocabulary-limit-label{
@@ -813,18 +865,8 @@ button{
   font-size:.85rem;
 }
 
-.vocabulary-field[hidden],
 .paste-pane[hidden]{
   display:none;
-}
-
-.add-vocabulary-btn{
-  margin-bottom:18px;
-}
-
-.additional-vocabulary .vocabulary-controls{
-  padding-top:12px;
-  border-top:1px solid var(--border);
 }
 
 .vocabulary-preview-label{

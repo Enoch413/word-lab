@@ -47,6 +47,7 @@ test('v1 backup and autosave preserve DAY selection and manual draft, and reject
   context.original = snapshot();
   run(`
     original.presets['mon-wed'].classes[0].vocabulary={level:6,day:30,limit:true};
+    original.presets['mon-wed'].classes[0].vocabularyLevel=3;
     original.presets['mon-wed'].classes[0].additionalVocabulary=[{level:3,day:8,limit:false},{level:6,day:29,limit:true}];
     state.presets=normalizeSnapshotImport(original).presets;
     captureActivePresetClassesFromDom=()=>{};
@@ -60,6 +61,7 @@ test('v1 backup and autosave preserve DAY selection and manual draft, and reject
   `);
   const restored = run("normalizeSnapshotImport(backup).presets['mon-wed'].classes[0]");
   assert.deepEqual({ ...restored.vocabulary }, { level: 6, day: 30, limit: true });
+  assert.equal(restored.vocabularyLevel, 3);
   assert.deepEqual(Array.from(restored.additionalVocabulary, range => ({ ...range })), [
     { level: 3, day: 8, limit: false }, { level: 6, day: 29, limit: true },
   ]);
@@ -68,6 +70,22 @@ test('v1 backup and autosave preserve DAY selection and manual draft, and reject
   assert.throws(() => run('normalizeSnapshotImport(backup)'), /형식/);
   run("backup.presets['mon-wed'].classes[0].vocabulary.day=30;backup.presets['mon-wed'].classes[0].additionalVocabulary[0].day=61");
   assert.throws(() => run('normalizeSnapshotImport(backup)'), /형식/);
+});
+
+test('an active level requires an explicit DAY and never prints the manual draft in its place', async () => {
+  const { run } = withCatalog(generationApp());
+  run(`state.presets['mon-wed'].classes[0].vocabularyLevel=1;`);
+  await run('handleGenerate()');
+  assert.equal(run('calls.targets'), 0);
+  assert.match(run('calls.toasts[0]'), /출제 DAY를 하나 이상 선택/);
+  run(`
+    delete state.presets['mon-wed'].classes[0].vocabularyLevel;
+    state.presets['mon-wed'].classes[0].additionalVocabulary=[{level:6,day:30,limit:false}];
+    globalThis.words=[];
+    buildSheetPages=({items})=>{words.push(...items.map(item=>item.word));return []};
+  `);
+  await run('handleGenerate()');
+  assert.deepEqual(Array.from(run('words')), ['apple']);
 });
 
 test('one class produces separate quiz/key files for different levels and multiple DAYs within a level', async () => {

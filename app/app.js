@@ -1161,6 +1161,7 @@ function sanitizeSavedClasses(classes, fallbackQuizMode = DEFAULT_CLASS_QUIZ_MOD
     className: String(classData?.className || ""),
     rawText: String(classData?.rawText || ""),
     quizMode: normalizeQuizMode(classData?.quizMode, fallbackQuizMode),
+    ...(isVocabularyLevel(classData?.vocabularyLevel) ? { vocabularyLevel: classData.vocabularyLevel } : {}),
     ...(isVocabularySelection(classData?.vocabulary) ? { vocabulary: classData.vocabulary } : {}),
     ...(Array.isArray(classData?.additionalVocabulary) && classData.additionalVocabulary.length
       ? { additionalVocabulary: classData.additionalVocabulary.filter(isVocabularySelection) }
@@ -1168,8 +1169,12 @@ function sanitizeSavedClasses(classes, fallbackQuizMode = DEFAULT_CLASS_QUIZ_MOD
   }));
 }
 
+function isVocabularyLevel(level) {
+  return Number.isInteger(level) && level >= 1 && level <= 6;
+}
+
 function isVocabularySelection(selection) {
-  return Number.isInteger(selection?.level) && selection.level >= 1 && selection.level <= 6 &&
+  return isVocabularyLevel(selection?.level) &&
     Number.isInteger(selection.day) && selection.day >= 1 && selection.day <= getVocabularyDayCount(selection.level) &&
     typeof selection.limit === "boolean";
 }
@@ -1178,29 +1183,27 @@ function getVocabularyDayCount(level) {
   return level === 6 ? 30 : 60;
 }
 
-function getCardVocabulary(card) {
+function getCardVocabularyState(card) {
   const level = Number(card.querySelector(".vocabulary-level")?.value);
-  if (!level) return undefined;
+  const selections = card._vocabularySelections || [];
   return {
-    level,
-    day: Number(card.querySelector(".vocabulary-day").value),
-    limit: card.querySelector(".vocabulary-limit").checked,
+    vocabularyLevel: isVocabularyLevel(level) ? level : undefined,
+    vocabulary: level ? selections[0] : undefined,
+    additionalVocabulary: level ? selections.slice(1) : selections,
   };
 }
 
-function getAdditionalVocabulary(card) {
-  return Array.from(card.querySelectorAll(".additional-vocabulary .vocabulary-controls"), getCardVocabulary);
-}
-
-function buildClassModels({ className, quizMode, rawText, vocabulary, additionalVocabulary = [] }, classIndex, parsedRanges = []) {
+function buildClassModels({ className, quizMode, rawText, vocabularyLevel, vocabulary, additionalVocabulary = [] }, classIndex, parsedRanges = []) {
   const selections = vocabulary ? [vocabulary, ...additionalVocabulary] : [undefined];
+  const needsVocabularyDay = Boolean(vocabularyLevel && !vocabulary);
   return selections.map((selection, index) => ({
     className: className.trim(),
     classIndex,
     quizMode,
     vocabulary: selection,
+    needsVocabularyDay,
     multipleRanges: selections.length > 1,
-    parsed: parsedRanges[index] || parseClassVocabulary(rawText, selection),
+    parsed: parsedRanges[index] || parseClassVocabulary(needsVocabularyDay ? "" : rawText, selection),
   }));
 }
 
@@ -1307,8 +1310,7 @@ function captureActivePresetClassesFromDom() {
     className: card.querySelector(".class-name-input").value,
     rawText: card.querySelector(".paste-area").value,
     quizMode: getClassCardQuizMode(card),
-    vocabulary: getCardVocabulary(card),
-    additionalVocabulary: getAdditionalVocabulary(card),
+    ...getCardVocabularyState(card),
   }));
 }
 
@@ -1359,6 +1361,7 @@ function normalizeSnapshotImport(snapshot) {
           typeof item.className !== "string" || typeof item.rawText !== "string" ||
           (item.classId !== undefined && typeof item.classId !== "string") ||
           (item.quizMode !== undefined && !["word-to-meaning", "meaning-to-word"].includes(item.quizMode)) ||
+          (item.vocabularyLevel !== undefined && !isVocabularyLevel(item.vocabularyLevel)) ||
           (item.vocabulary !== undefined && !isVocabularySelection(item.vocabulary)) ||
           (item.additionalVocabulary !== undefined && (!Array.isArray(item.additionalVocabulary) ||
             !item.additionalVocabulary.every(isVocabularySelection))))) {
@@ -1436,7 +1439,7 @@ function prepareStateReplacement(message) {
   const snapshot = buildSnapshotPayload();
   const hasInput = Object.values(snapshot.presets).some((preset) =>
     preset.teacherName.trim() || preset.classes.some((item) =>
-      item.className.trim() || item.rawText.trim() || item.vocabulary || item.additionalVocabulary?.length
+      item.className.trim() || item.rawText.trim() || item.vocabularyLevel || item.vocabulary || item.additionalVocabulary?.length
     )
   ) || snapshot.settings.questionCount !== DEFAULT_SETTINGS.questionCount ||
     snapshot.settings.sessionCount !== DEFAULT_SETTINGS.sessionCount ||
@@ -1566,9 +1569,11 @@ function addClassCard(initialData = {}) {
   const card = fragment.querySelector(".class-card");
   const nameInput = card.querySelector(".class-name-input");
   const textArea = card.querySelector(".paste-area");
-  const primaryRow = card.querySelector(".vocabulary-controls");
-  const additionalRanges = card.querySelector(".additional-vocabulary");
-  const addRangeBtn = card.querySelector(".add-vocabulary-btn");
+  const levelInput = card.querySelector(".vocabulary-level");
+  const picker = card.querySelector(".vocabulary-picker");
+  const dayGrid = card.querySelector(".vocabulary-days");
+  const dayCount = card.querySelector(".vocabulary-count");
+  const limitInput = card.querySelector(".vocabulary-limit");
   const title = card.querySelector(".class-title");
   const removeBtn = card.querySelector(".remove-class-btn");
   const modeInputs = Array.from(card.querySelectorAll(".class-quiz-mode-input"));
@@ -1595,77 +1600,67 @@ function addClassCard(initialData = {}) {
     updateSummary();
   };
 
-  const bindRange = (row, selection) => {
-    const levelInput = row.querySelector(".vocabulary-level");
-    const dayInput = row.querySelector(".vocabulary-day");
-    const limitInput = row.querySelector(".vocabulary-limit");
-    const syncRange = (day) => {
-      const level = Number(levelInput.value);
-      const days = level ? getVocabularyDayCount(level) : 0;
-      dayInput.replaceChildren(...Array.from({ length: days }, (_, index) =>
-        new Option(`DAY ${String(index + 1).padStart(2, "0")}`, String(index + 1))
-      ));
-      if (level) dayInput.value = String(day);
-      row.querySelectorAll(".vocabulary-field").forEach((field) => { field.hidden = !level; });
-      if (row === primaryRow) {
-        addRangeBtn.hidden = !level;
-        additionalRanges.hidden = !level;
-        card.querySelector(".paste-pane").hidden = Boolean(level);
-        card.querySelector(".class-editor-grid").classList.toggle("vocabulary-preview", Boolean(level));
-      }
-    };
-    levelInput.value = selection ? String(selection.level) : "";
-    limitInput.checked = selection?.limit ?? false;
-    syncRange(selection?.day ?? 1);
-    levelInput.addEventListener("change", () => {
-      syncRange(1);
-      syncCard();
-    });
-    dayInput.addEventListener("change", syncCard);
-    limitInput.addEventListener("change", syncCard);
-  };
+  const initialLevel = initialData.vocabularyLevel || initialData.vocabulary?.level;
+  levelInput.value = initialLevel ? String(initialLevel) : "";
+  const selections = [initialData.vocabulary, ...(initialData.additionalVocabulary || [])].filter(Boolean);
+  card._vocabularySelections = selections.filter((selection, index) =>
+    selections.findIndex(({ level, day }) => level === selection.level && day === selection.day) === index
+  );
 
-  const appendRange = (selection) => {
-    const row = primaryRow.cloneNode(true);
-    const levelInput = row.querySelector(".vocabulary-level");
-    levelInput.querySelector('option[value=""]').remove();
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "icon-btn";
-    remove.textContent = "DAY 빼기";
-    remove.addEventListener("click", () => {
-      const next = row.nextElementSibling;
-      row.remove();
-      syncCard();
-      (next?.querySelector(".vocabulary-level") || addRangeBtn).focus();
-    });
-    row.appendChild(remove);
-    bindRange(row, selection);
-    additionalRanges.appendChild(row);
-    return levelInput;
-  };
-
-  bindRange(primaryRow, initialData.vocabulary);
-  (initialData.additionalVocabulary || []).forEach(appendRange);
-  addRangeBtn.addEventListener("click", () => {
-    const selections = [getCardVocabulary(card), ...getAdditionalVocabulary(card)];
-    const used = new Set(selections.map(getVocabularyLabel));
-    const last = selections.at(-1);
-    // Start with the next available DAY in the last selected level.
-    for (let offset = 0; offset < 6; offset++) {
-      const level = (last.level - 1 + offset) % 6 + 1;
-      const dayCount = getVocabularyDayCount(level);
-      for (let index = 0; index < dayCount; index++) {
-        const day = ((offset === 0 ? last.day : 0) + index) % dayCount + 1;
-        const selection = { level, day, limit: last.limit };
-        if (used.has(getVocabularyLabel(selection))) continue;
-        const input = appendRange(selection);
-        syncCard();
-        input.focus();
-        return;
-      }
+  const syncSelectedDays = () => {
+    const level = Number(levelInput.value);
+    const current = card._vocabularySelections.filter((selection) => selection.level === level);
+    const selectedDays = new Set(current.map((selection) => selection.day));
+    for (const button of dayGrid.querySelectorAll(".vocabulary-day-btn")) {
+      button.setAttribute("aria-pressed", String(selectedDays.has(Number(button.dataset.day))));
     }
-    showToast("선택 가능한 DAY를 모두 추가했습니다.");
+    if (current.length) {
+      limitInput.checked = current.every((selection) => selection.limit);
+    }
+    limitInput.indeterminate = current.some((selection) => selection.limit) && !limitInput.checked;
+    dayCount.textContent = `이 레벨 ${current.length}개 · 전체 ${card._vocabularySelections.length}개 선택`;
+  };
+
+  const renderDayPicker = () => {
+    const level = Number(levelInput.value);
+    picker.hidden = !level;
+    card.querySelector(".paste-pane").hidden = Boolean(level);
+    card.querySelector(".class-editor-grid").classList.toggle("vocabulary-preview", Boolean(level));
+    dayGrid.innerHTML = level
+      ? Array.from({ length: getVocabularyDayCount(level) }, (_, index) =>
+          `<button type="button" class="vocabulary-day-btn" data-day="${index + 1}" aria-pressed="false">DAY ${String(index + 1).padStart(2, "0")}</button>`
+        ).join("")
+      : "";
+    limitInput.checked = false;
+    syncSelectedDays();
+  };
+
+  renderDayPicker();
+  levelInput.addEventListener("change", () => {
+    renderDayPicker();
+    syncCard();
+  });
+  dayGrid.addEventListener("click", (event) => {
+    const button = event.target.closest(".vocabulary-day-btn");
+    if (!button || !state.inputEditable || state.isGenerating) return;
+    const level = Number(levelInput.value);
+    const day = Number(button.dataset.day);
+    const index = card._vocabularySelections.findIndex((selection) => selection.level === level && selection.day === day);
+    if (index >= 0) {
+      card._vocabularySelections.splice(index, 1);
+    } else {
+      card._vocabularySelections.push({ level, day, limit: limitInput.checked });
+    }
+    syncSelectedDays();
+    syncCard();
+  });
+  limitInput.addEventListener("change", () => {
+    const level = Number(levelInput.value);
+    card._vocabularySelections = card._vocabularySelections.map((selection) =>
+      selection.level === level ? { ...selection, limit: limitInput.checked } : selection
+    );
+    syncSelectedDays();
+    syncCard();
   });
 
   nameInput.addEventListener("input", syncCard);
@@ -1706,9 +1701,9 @@ function addClassCard(initialData = {}) {
 
 function updateClassCard(card) {
   const rawText = card.querySelector(".paste-area").value;
-  const vocabulary = getCardVocabulary(card);
-  const selections = vocabulary ? [vocabulary, ...getAdditionalVocabulary(card)] : [undefined];
-  const ranges = selections.map((selection) => parseClassVocabulary(rawText, selection));
+  const { vocabularyLevel, vocabulary, additionalVocabulary } = getCardVocabularyState(card);
+  const selections = vocabulary ? [vocabulary, ...additionalVocabulary] : [undefined];
+  const ranges = selections.map((selection) => parseClassVocabulary(vocabularyLevel && !selection ? "" : rawText, selection));
   const [parsed] = ranges;
   const validCount = card.querySelector(".valid-count");
   const mergedCount = card.querySelector(".merged-count");
@@ -1741,7 +1736,9 @@ function updateClassCard(card) {
     return label + renderPreview(range.entries);
   }).join("");
 
-  if (vocabulary) {
+  if (vocabularyLevel && !vocabulary) {
+    previewNote.textContent = "출제 DAY를 열고 시험에 낼 DAY를 선택해 주세요.";
+  } else if (vocabulary) {
     previewNote.textContent = ranges.some((range) => range.vocabularyUnavailable)
       ? "보카코드II 단어장을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요."
       : ranges.length > 1
@@ -2035,8 +2032,7 @@ function collectClassModels() {
     className: card.querySelector(".class-name-input").value,
     quizMode: getClassCardQuizMode(card),
     rawText: card.querySelector(".paste-area").value,
-    vocabulary: getCardVocabulary(card),
-    additionalVocabulary: getAdditionalVocabulary(card),
+    ...getCardVocabularyState(card),
   }, classIndex, card._parsedRanges));
 }
 
@@ -2046,7 +2042,7 @@ function getClassCardQuizMode(card) {
 
 function filterMeaningfulClassModels(classModels) {
   return classModels.filter(
-    (model) => model.className.trim() || model.parsed.entries.length || model.vocabulary
+    (model) => model.className.trim() || model.parsed.entries.length || model.vocabulary || model.needsVocabularyDay
   );
 }
 
@@ -2122,6 +2118,11 @@ function validateClassModels(classModels, settings, options = {}) {
 
     if (!model.className.trim()) {
       messages.push({ type: "error", text: `${label}: 반 이름이 비어 있습니다.`, classIndex, field: "className" });
+      return;
+    }
+
+    if (model.needsVocabularyDay) {
+      messages.push({ type: "error", text: `${label}: 출제 DAY를 하나 이상 선택해 주세요.`, classIndex, field: "vocabulary" });
       return;
     }
 
@@ -2226,7 +2227,7 @@ function setValidationNotes(messages) {
     const cardMessages = messages.filter((message) => message.classIndex === classIndex);
     note.hidden = !cardMessages.length;
     note.innerHTML = cardMessages.map((message) => `<div>${escapeHtml(prefixMessage(message))}</div>`).join("");
-    for (const [field, selector] of [["className", ".class-name-input"], ["rawText", ".paste-area"], ["vocabulary", ".vocabulary-level"]]) {
+    for (const [field, selector] of [["className", ".class-name-input"], ["rawText", ".paste-area"], ["vocabulary", ".vocabulary-summary"]]) {
       const input = card.querySelector(selector);
       if (!input) continue;
       input.removeAttribute("aria-invalid");
@@ -2600,8 +2601,9 @@ async function handleGenerate() {
     showToast(blockingErrors[0].text);
     const firstError = blockingErrors[0];
     const card = collectClassCards()[firstError.classIndex];
-    const selector = { rawText: ".paste-area", vocabulary: ".vocabulary-level", className: ".class-name-input" }[firstError.field];
+    const selector = { rawText: ".paste-area", vocabulary: ".vocabulary-summary", className: ".class-name-input" }[firstError.field];
     const input = selector && card?.querySelector(selector);
+    if (firstError.field === "vocabulary" && input) card.querySelector(".vocabulary-picker").open = true;
     (input || elements.questionCountInput).focus();
     return;
   }

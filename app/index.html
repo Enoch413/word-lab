@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Lexend:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=voca-code-2">
+  <link rel="stylesheet" href="./styles.css?v=voca-code-3">
 </head>
 <body>
   <div id="header">
@@ -214,17 +214,15 @@
             <option value="6">보카코드II Lv.06</option>
           </select>
         </label>
-        <label class="field-block vocabulary-field" hidden>
-          <span class="field-title">출제 DAY</span>
-          <select class="text-input vocabulary-day"></select>
-        </label>
-        <label class="vocabulary-limit-label vocabulary-field" hidden>
-          <input class="vocabulary-limit" type="checkbox">
-          설정한 문항 수로 제한
-        </label>
+        <details class="vocabulary-picker" hidden>
+          <summary class="vocabulary-summary">출제 DAY <span class="vocabulary-count"></span></summary>
+          <div class="vocabulary-days" role="group" aria-label="출제 DAY 선택"></div>
+          <label class="vocabulary-limit-label">
+            <input class="vocabulary-limit" type="checkbox">
+            이 레벨은 설정한 문항 수로 제한
+          </label>
+        </details>
       </div>
-      <div class="additional-vocabulary" hidden></div>
-      <button class="btn btn-ghost add-vocabulary-btn" type="button" hidden>DAY 추가</button>
       <div class="class-validation" hidden></div>
       <div class="class-editor-grid">
         <label class="field-block class-editor-pane paste-pane">
@@ -251,6 +249,6 @@
   <script src="./vendor/jspdf.umd.min.js"></script>
   <script src="./firebase-config.js"></script>
   <script src="./vocabulary.js?v=voca-code-1"></script>
-  <script src="./app.js?v=voca-code-2"></script>
+  <script src="./app.js?v=voca-code-3"></script>
 </body>
 </html>
