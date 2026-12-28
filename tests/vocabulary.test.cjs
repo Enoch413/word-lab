@@ -47,6 +47,7 @@ test('v1 backup and autosave preserve DAY selection and manual draft, and reject
   context.original = snapshot();
   run(`
     original.presets['mon-wed'].classes[0].vocabulary={level:6,day:30,limit:true};
+    original.presets['mon-wed'].classes[0].additionalVocabulary=[{level:3,day:8,limit:false},{level:6,day:29,limit:true}];
     state.presets=normalizeSnapshotImport(original).presets;
     captureActivePresetClassesFromDom=()=>{};
     getSettings=()=>original.settings;
@@ -59,9 +60,59 @@ test('v1 backup and autosave preserve DAY selection and manual draft, and reject
   `);
   const restored = run("normalizeSnapshotImport(backup).presets['mon-wed'].classes[0]");
   assert.deepEqual({ ...restored.vocabulary }, { level: 6, day: 30, limit: true });
+  assert.deepEqual(Array.from(restored.additionalVocabulary, range => ({ ...range })), [
+    { level: 3, day: 8, limit: false }, { level: 6, day: 29, limit: true },
+  ]);
   assert.equal(restored.rawText, 'apple\t사과');
   run("backup.presets['mon-wed'].classes[0].vocabulary.day=31");
   assert.throws(() => run('normalizeSnapshotImport(backup)'), /형식/);
+  run("backup.presets['mon-wed'].classes[0].vocabulary.day=30;backup.presets['mon-wed'].classes[0].additionalVocabulary[0].day=61");
+  assert.throws(() => run('normalizeSnapshotImport(backup)'), /형식/);
+});
+
+test('one class produces separate quiz/key files for different levels and multiple DAYs within a level', async () => {
+  const { run } = withCatalog(generationApp());
+  run(`
+    const item=state.presets['mon-wed'].classes[0];
+    item.vocabulary={level:1,day:3,limit:false};
+    item.additionalVocabulary=[{level:3,day:8,limit:false},{level:1,day:5,limit:true}];
+    globalThis.sheets=[];
+    buildSheetPages=options=>{sheets.push(options);return []};
+    buildAnswerSheetPages=options=>{sheets.push(options);return []};
+  `);
+  await run('handleGenerate()');
+  const sheets = run('sheets');
+  assert.deepEqual(Array.from(sheets, sheet => sheet.items.length), [20, 20, 30, 30, 5, 5]);
+  for (const [index, marker] of [[0, 'Lv.01 DAY 03'], [2, 'Lv.03 DAY 08'], [4, 'Lv.01 DAY 05']]) {
+    assert.equal(sheets[index].className, 'Original');
+    assert.equal(sheets[index].vocabularyLabel, marker);
+    assert.equal(sheets[index + 1].vocabularyLabel, marker);
+    assert.equal(sheets[index].items, sheets[index + 1].items);
+  }
+  const paths = Array.from(run('calls.zipEntries'), entry => entry.path).filter(name => name.endsWith('.pdf'));
+  assert.deepEqual(paths, ['Lv.01_DAY_03', 'Lv.03_DAY_08', 'Lv.01_DAY_05'].flatMap(marker =>
+    ['.pdf', '_답지.pdf'].map(suffix => `Teacher_2030-01-02/Original/Original_${marker}_1차${suffix}`)
+  ));
+  assert.equal(run("calls.snapshots[0].presets['mon-wed'].classes[0].additionalVocabulary.length"), 2);
+});
+
+test('duplicate DAYs block writes, but the same DAY may be used by two distinct classes', async () => {
+  const { run } = withCatalog(generationApp());
+  run(`
+    const classes=state.presets['mon-wed'].classes;
+    classes[0].vocabulary={level:1,day:3,limit:true};
+    classes[0].additionalVocabulary=[{level:1,day:3,limit:false}];
+  `);
+  await run('handleGenerate()');
+  assert.equal(run('calls.targets'), 0);
+  assert.match(run('calls.toasts[0]'), /이미 선택/);
+  run(`
+    const [sameDay]=classes[0].additionalVocabulary.splice(0);
+    classes.push({className:'Other',rawText:'',quizMode:'word-to-meaning',vocabulary:sameDay});
+  `);
+  await run('handleGenerate()');
+  assert.equal(run('calls.targets'), 1);
+  assert.equal(run('calls.zipEntries.filter(entry=>entry.path.endsWith(".pdf")).length'), 4);
 });
 
 test('mixed classes generate from their own source and share quiz/key items, with an optional count limit', async () => {

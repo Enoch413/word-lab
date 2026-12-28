@@ -818,6 +818,19 @@ button{
   display:none;
 }
 
+.add-vocabulary-btn{
+  margin-bottom:18px;
+}
+
+.additional-vocabulary .vocabulary-controls{
+  padding-top:12px;
+  border-top:1px solid var(--border);
+}
+
+.vocabulary-preview-label{
+  margin:6px 0 0;
+}
+
 .class-editor-grid.vocabulary-preview{
   grid-template-columns:minmax(0, 1fr);
 }

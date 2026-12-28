@@ -1162,13 +1162,20 @@ function sanitizeSavedClasses(classes, fallbackQuizMode = DEFAULT_CLASS_QUIZ_MOD
     rawText: String(classData?.rawText || ""),
     quizMode: normalizeQuizMode(classData?.quizMode, fallbackQuizMode),
     ...(isVocabularySelection(classData?.vocabulary) ? { vocabulary: classData.vocabulary } : {}),
+    ...(Array.isArray(classData?.additionalVocabulary) && classData.additionalVocabulary.length
+      ? { additionalVocabulary: classData.additionalVocabulary.filter(isVocabularySelection) }
+      : {}),
   }));
 }
 
 function isVocabularySelection(selection) {
   return Number.isInteger(selection?.level) && selection.level >= 1 && selection.level <= 6 &&
-    Number.isInteger(selection.day) && selection.day >= 1 && selection.day <= (selection.level === 6 ? 30 : 60) &&
+    Number.isInteger(selection.day) && selection.day >= 1 && selection.day <= getVocabularyDayCount(selection.level) &&
     typeof selection.limit === "boolean";
+}
+
+function getVocabularyDayCount(level) {
+  return level === 6 ? 30 : 60;
 }
 
 function getCardVocabulary(card) {
@@ -1179,6 +1186,22 @@ function getCardVocabulary(card) {
     day: Number(card.querySelector(".vocabulary-day").value),
     limit: card.querySelector(".vocabulary-limit").checked,
   };
+}
+
+function getAdditionalVocabulary(card) {
+  return Array.from(card.querySelectorAll(".additional-vocabulary .vocabulary-controls"), getCardVocabulary);
+}
+
+function buildClassModels({ className, quizMode, rawText, vocabulary, additionalVocabulary = [] }, classIndex, parsedRanges = []) {
+  const selections = vocabulary ? [vocabulary, ...additionalVocabulary] : [undefined];
+  return selections.map((selection, index) => ({
+    className: className.trim(),
+    classIndex,
+    quizMode,
+    vocabulary: selection,
+    multipleRanges: selections.length > 1,
+    parsed: parsedRanges[index] || parseClassVocabulary(rawText, selection),
+  }));
 }
 
 function getVocabularyLabel({ level, day }) {
@@ -1285,6 +1308,7 @@ function captureActivePresetClassesFromDom() {
     rawText: card.querySelector(".paste-area").value,
     quizMode: getClassCardQuizMode(card),
     vocabulary: getCardVocabulary(card),
+    additionalVocabulary: getAdditionalVocabulary(card),
   }));
 }
 
@@ -1335,7 +1359,9 @@ function normalizeSnapshotImport(snapshot) {
           typeof item.className !== "string" || typeof item.rawText !== "string" ||
           (item.classId !== undefined && typeof item.classId !== "string") ||
           (item.quizMode !== undefined && !["word-to-meaning", "meaning-to-word"].includes(item.quizMode)) ||
-          (item.vocabulary !== undefined && !isVocabularySelection(item.vocabulary)))) {
+          (item.vocabulary !== undefined && !isVocabularySelection(item.vocabulary)) ||
+          (item.additionalVocabulary !== undefined && (!Array.isArray(item.additionalVocabulary) ||
+            !item.additionalVocabulary.every(isVocabularySelection))))) {
       throw new Error("복원 파일의 반 이름·단어·설정 형식이 올바르지 않습니다.");
     }
   }
@@ -1409,7 +1435,9 @@ function prepareStateReplacement(message) {
   }
   const snapshot = buildSnapshotPayload();
   const hasInput = Object.values(snapshot.presets).some((preset) =>
-    preset.teacherName.trim() || preset.classes.some((item) => item.className.trim() || item.rawText.trim())
+    preset.teacherName.trim() || preset.classes.some((item) =>
+      item.className.trim() || item.rawText.trim() || item.vocabulary || item.additionalVocabulary?.length
+    )
   ) || snapshot.settings.questionCount !== DEFAULT_SETTINGS.questionCount ||
     snapshot.settings.sessionCount !== DEFAULT_SETTINGS.sessionCount ||
     normalizeMeaningMode(snapshot.settings.meaningMode) !== DEFAULT_SETTINGS.meaningMode;
@@ -1538,9 +1566,9 @@ function addClassCard(initialData = {}) {
   const card = fragment.querySelector(".class-card");
   const nameInput = card.querySelector(".class-name-input");
   const textArea = card.querySelector(".paste-area");
-  const levelInput = card.querySelector(".vocabulary-level");
-  const dayInput = card.querySelector(".vocabulary-day");
-  const limitInput = card.querySelector(".vocabulary-limit");
+  const primaryRow = card.querySelector(".vocabulary-controls");
+  const additionalRanges = card.querySelector(".additional-vocabulary");
+  const addRangeBtn = card.querySelector(".add-vocabulary-btn");
   const title = card.querySelector(".class-title");
   const removeBtn = card.querySelector(".remove-class-btn");
   const modeInputs = Array.from(card.querySelectorAll(".class-quiz-mode-input"));
@@ -1553,21 +1581,6 @@ function addClassCard(initialData = {}) {
   const initialQuizMode = normalizeQuizMode(initialData.quizMode);
   nameInput.value = initialName;
   textArea.value = initialData.rawText || "";
-  const vocabulary = initialData.vocabulary;
-  levelInput.value = vocabulary ? String(vocabulary.level) : "";
-  limitInput.checked = vocabulary?.limit ?? false;
-  const syncVocabularyControls = (day) => {
-    const usesVocabulary = Boolean(levelInput.value);
-    const days = usesVocabulary ? (levelInput.value === "6" ? 30 : 60) : 0;
-    dayInput.replaceChildren(...Array.from({ length: days }, (_, index) =>
-      new Option(`DAY ${String(index + 1).padStart(2, "0")}`, String(index + 1))
-    ));
-    if (usesVocabulary) dayInput.value = String(day);
-    card.querySelectorAll(".vocabulary-field").forEach((field) => { field.hidden = !usesVocabulary; });
-    card.querySelector(".paste-pane").hidden = usesVocabulary;
-    card.querySelector(".class-editor-grid").classList.toggle("vocabulary-preview", usesVocabulary);
-  };
-  syncVocabularyControls(vocabulary?.day ?? 1);
   title.textContent = initialName || "새 반";
   modeInputs.forEach((input) => {
     input.name = modeGroupName;
@@ -1582,14 +1595,81 @@ function addClassCard(initialData = {}) {
     updateSummary();
   };
 
+  const bindRange = (row, selection) => {
+    const levelInput = row.querySelector(".vocabulary-level");
+    const dayInput = row.querySelector(".vocabulary-day");
+    const limitInput = row.querySelector(".vocabulary-limit");
+    const syncRange = (day) => {
+      const level = Number(levelInput.value);
+      const days = level ? getVocabularyDayCount(level) : 0;
+      dayInput.replaceChildren(...Array.from({ length: days }, (_, index) =>
+        new Option(`DAY ${String(index + 1).padStart(2, "0")}`, String(index + 1))
+      ));
+      if (level) dayInput.value = String(day);
+      row.querySelectorAll(".vocabulary-field").forEach((field) => { field.hidden = !level; });
+      if (row === primaryRow) {
+        addRangeBtn.hidden = !level;
+        additionalRanges.hidden = !level;
+        card.querySelector(".paste-pane").hidden = Boolean(level);
+        card.querySelector(".class-editor-grid").classList.toggle("vocabulary-preview", Boolean(level));
+      }
+    };
+    levelInput.value = selection ? String(selection.level) : "";
+    limitInput.checked = selection?.limit ?? false;
+    syncRange(selection?.day ?? 1);
+    levelInput.addEventListener("change", () => {
+      syncRange(1);
+      syncCard();
+    });
+    dayInput.addEventListener("change", syncCard);
+    limitInput.addEventListener("change", syncCard);
+  };
+
+  const appendRange = (selection) => {
+    const row = primaryRow.cloneNode(true);
+    const levelInput = row.querySelector(".vocabulary-level");
+    levelInput.querySelector('option[value=""]').remove();
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-btn";
+    remove.textContent = "DAY 빼기";
+    remove.addEventListener("click", () => {
+      const next = row.nextElementSibling;
+      row.remove();
+      syncCard();
+      (next?.querySelector(".vocabulary-level") || addRangeBtn).focus();
+    });
+    row.appendChild(remove);
+    bindRange(row, selection);
+    additionalRanges.appendChild(row);
+    return levelInput;
+  };
+
+  bindRange(primaryRow, initialData.vocabulary);
+  (initialData.additionalVocabulary || []).forEach(appendRange);
+  addRangeBtn.addEventListener("click", () => {
+    const selections = [getCardVocabulary(card), ...getAdditionalVocabulary(card)];
+    const used = new Set(selections.map(getVocabularyLabel));
+    const last = selections.at(-1);
+    // Start with the next available DAY in the last selected level.
+    for (let offset = 0; offset < 6; offset++) {
+      const level = (last.level - 1 + offset) % 6 + 1;
+      const dayCount = getVocabularyDayCount(level);
+      for (let index = 0; index < dayCount; index++) {
+        const day = ((offset === 0 ? last.day : 0) + index) % dayCount + 1;
+        const selection = { level, day, limit: last.limit };
+        if (used.has(getVocabularyLabel(selection))) continue;
+        const input = appendRange(selection);
+        syncCard();
+        input.focus();
+        return;
+      }
+    }
+    showToast("선택 가능한 DAY를 모두 추가했습니다.");
+  });
+
   nameInput.addEventListener("input", syncCard);
   textArea.addEventListener("input", syncCard);
-  levelInput.addEventListener("change", () => {
-    syncVocabularyControls(1);
-    syncCard();
-  });
-  dayInput.addEventListener("change", syncCard);
-  limitInput.addEventListener("change", syncCard);
   modeInputs.forEach((input) => {
     input.addEventListener("change", () => {
       persistState();
@@ -1627,20 +1707,22 @@ function addClassCard(initialData = {}) {
 function updateClassCard(card) {
   const rawText = card.querySelector(".paste-area").value;
   const vocabulary = getCardVocabulary(card);
-  const parsed = parseClassVocabulary(rawText, vocabulary);
+  const selections = vocabulary ? [vocabulary, ...getAdditionalVocabulary(card)] : [undefined];
+  const ranges = selections.map((selection) => parseClassVocabulary(rawText, selection));
+  const [parsed] = ranges;
   const validCount = card.querySelector(".valid-count");
   const mergedCount = card.querySelector(".merged-count");
   const invalidCount = card.querySelector(".invalid-count");
   const previewList = card.querySelector(".preview-list");
   const previewNote = card.querySelector(".preview-note");
 
-  card._parsed = parsed;
+  card._parsedRanges = ranges;
 
-  validCount.textContent = parsed.entries.length;
+  validCount.textContent = ranges.reduce((count, range) => count + range.entries.length, 0);
   mergedCount.textContent = parsed.mergedCount;
   invalidCount.textContent = parsed.invalidLines.length;
 
-  previewList.innerHTML = parsed.entries
+  const renderPreview = (entries) => entries
     .slice(0, MAX_PREVIEW_ITEMS)
     .map(
       (entry) => `
@@ -1651,11 +1733,20 @@ function updateClassCard(card) {
       `
     )
     .join("");
+  previewList.innerHTML = ranges.map((range, index) => {
+    const selection = selections[index];
+    const label = ranges.length > 1
+      ? `<strong class="vocabulary-preview-label">${getVocabularyLabel(selection)} · ${range.entries.length}개${selection.limit ? " · 문항 수 제한" : ""}</strong>`
+      : "";
+    return label + renderPreview(range.entries);
+  }).join("");
 
   if (vocabulary) {
-    previewNote.textContent = parsed.vocabularyUnavailable
+    previewNote.textContent = ranges.some((range) => range.vocabularyUnavailable)
       ? "보카코드II 단어장을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요."
-      : `보카코드II ${getVocabularyLabel(vocabulary)} · ${parsed.entries.length}개 단어${vocabulary.limit ? " · 설정한 문항 수 적용" : " · 전체 출제"}`;
+      : ranges.length > 1
+        ? `선택한 ${ranges.length}개 범위의 시험지와 답지가 각각 생성됩니다.`
+        : `보카코드II ${getVocabularyLabel(vocabulary)} · ${parsed.entries.length}개 단어${vocabulary.limit ? " · 설정한 문항 수 적용" : " · 전체 출제"}`;
   } else if (!parsed.entries.length) {
     previewNote.textContent =
       "탭으로 구분된 단어 / 뜻 형식으로 붙여넣으면 여기서 바로 확인됩니다.";
@@ -1940,16 +2031,13 @@ function collectClassCards() {
 }
 
 function collectClassModels() {
-  return collectClassCards().map((card, classIndex) => {
-    const vocabulary = getCardVocabulary(card);
-    return {
-      classIndex,
-      className: card.querySelector(".class-name-input").value.trim(),
-      quizMode: getClassCardQuizMode(card),
-      vocabulary,
-      parsed: card._parsed || parseClassVocabulary(card.querySelector(".paste-area").value, vocabulary),
-    };
-  });
+  return collectClassCards().flatMap((card, classIndex) => buildClassModels({
+    className: card.querySelector(".class-name-input").value,
+    quizMode: getClassCardQuizMode(card),
+    rawText: card.querySelector(".paste-area").value,
+    vocabulary: getCardVocabulary(card),
+    additionalVocabulary: getAdditionalVocabulary(card),
+  }, classIndex, card._parsedRanges));
 }
 
 function getClassCardQuizMode(card) {
@@ -1987,7 +2075,7 @@ function updateSummary() {
   );
 
   if (elements.metricClassCount) {
-    elements.metricClassCount.textContent = String(printableClassModels.length);
+    elements.metricClassCount.textContent = String(new Set(printableClassModels.map((model, index) => model.classIndex ?? index)).size);
   }
 
   if (elements.metricWordCount) {
@@ -2018,6 +2106,7 @@ function validateClassModels(classModels, settings, options = {}) {
   const meaningfulModels = filterMeaningfulClassModels(classModels);
   const messages = [];
   const names = new Map();
+  const ranges = new Set();
 
   if (!Number.isInteger(settings.questionCount) || settings.questionCount < 5 || settings.questionCount > 100) {
     messages.push({ type: "error", field: "questionCount", text: "시험지당 문항 수는 5~100의 정수로 입력해 주세요." });
@@ -2025,7 +2114,8 @@ function validateClassModels(classModels, settings, options = {}) {
 
   meaningfulModels.forEach((model, index) => {
     const classIndex = model.classIndex ?? index;
-    const label = model.className || `${index + 1}번 반`;
+    const classLabel = model.className || `${classIndex + 1}번 반`;
+    const label = model.vocabulary ? `${classLabel} · ${getVocabularyLabel(model.vocabulary)}` : classLabel;
     const folderKey = sanitizeFilePart(
       model.className || `class-${index + 1}`
     ).toLocaleLowerCase();
@@ -2054,7 +2144,7 @@ function validateClassModels(classModels, settings, options = {}) {
       return;
     }
 
-    if (names.has(folderKey)) {
+    if (names.has(folderKey) && names.get(folderKey) !== classIndex) {
       messages.push({
         type: "error",
         text: `${label}: 저장 폴더명이 겹치는 반이 있습니다.`,
@@ -2062,7 +2152,16 @@ function validateClassModels(classModels, settings, options = {}) {
       });
       return;
     }
-    names.set(folderKey, true);
+    names.set(folderKey, classIndex);
+
+    if (model.vocabulary) {
+      const rangeKey = `${classIndex}:${getVocabularyLabel(model.vocabulary)}`;
+      if (ranges.has(rangeKey)) {
+        messages.push({ type: "error", text: `${label}: 같은 레벨과 DAY가 이미 선택되어 있습니다.`, classIndex, field: "vocabulary" });
+        return;
+      }
+      ranges.add(rangeKey);
+    }
 
     if (settings.meaningMode === "all-pos" && model.quizMode === "word-to-meaning") {
       for (const entry of model.parsed.entries) {
@@ -2482,13 +2581,9 @@ async function handleGenerate() {
 
   const snapshotPayload = buildSnapshotPayload();
   const settings = snapshotPayload.settings;
-  const allClassModels = snapshotPayload.presets[snapshotPayload.activePresetId].classes.map((item, classIndex) => ({
-    classIndex,
-    className: item.className.trim(),
-    quizMode: item.quizMode,
-    vocabulary: item.vocabulary,
-    parsed: parseClassVocabulary(item.rawText, item.vocabulary),
-  }));
+  const allClassModels = snapshotPayload.presets[snapshotPayload.activePresetId].classes.flatMap(
+    (item, classIndex) => buildClassModels(item, classIndex)
+  );
   const classModels = filterMeaningfulClassModels(allClassModels);
   const printableClassModels = filterPrintableClassModels(classModels);
   const validationMessages = validateClassModels(classModels, settings);
@@ -2544,6 +2639,8 @@ async function handleGenerate() {
       for (const model of printableClassModels) {
         const safeClassName = sanitizeFilePart(model.className);
         const vocabularyLabel = model.vocabulary ? getVocabularyLabel(model.vocabulary) : "";
+        const rangeName = model.multipleRanges ? `_${vocabularyLabel.replaceAll(" ", "_")}` : "";
+        const outputLabel = vocabularyLabel ? `${model.className} · ${vocabularyLabel}` : model.className;
         const questionCount = getEffectiveQuestionCount(model, settings);
         const sessionBundles = buildSessionBundles(
           model.parsed.entries,
@@ -2552,12 +2649,12 @@ async function handleGenerate() {
         );
 
         if (!sessionBundles.fullyUnique) {
-          warnings.push(`${model.className}: 차수 간 일부 단어 중복이 포함되었습니다.`);
+          warnings.push(`${outputLabel}: 차수 간 일부 단어 중복이 포함되었습니다.`);
         }
 
         for (let index = 0; index < sessionBundles.sessions.length; index += 1) {
           const sessionNumber = index + 1;
-          setRunStatus(`PDF ${completedFiles}/${totalFiles}개 저장됨 · ${model.className} ${sessionNumber}차 시험지 생성 중`, "running");
+          setRunStatus(`PDF ${completedFiles}/${totalFiles}개 저장됨 · ${outputLabel} ${sessionNumber}차 시험지 생성 중`, "running");
           const items = sessionBundles.sessions[index];
 
           const pages = buildSheetPages({
@@ -2572,9 +2669,10 @@ async function handleGenerate() {
 
           const pdfBuffer = await renderPagesToPdfBuffer(
             pages,
-            `입시코드학원 ${model.className} ${sessionNumber}차 단어시험지`
+            `입시코드학원 ${outputLabel} ${sessionNumber}차 단어시험지`
           );
-          const fileName = `${safeClassName}_${sessionNumber}차.pdf`;
+          const fileStem = `${safeClassName}${rangeName}_${sessionNumber}차`;
+          const fileName = `${fileStem}.pdf`;
           await writeGeneratedPdfFile(generationTarget, safeClassName, fileName, pdfBuffer);
           zipEntries.push({
             path: `${outputFolderName}/${safeClassName}/${fileName}`,
@@ -2582,7 +2680,7 @@ async function handleGenerate() {
           });
           completedFiles += 1;
 
-          setRunStatus(`PDF ${completedFiles}/${totalFiles}개 저장됨 · ${model.className} ${sessionNumber}차 답지 생성 중`, "running");
+          setRunStatus(`PDF ${completedFiles}/${totalFiles}개 저장됨 · ${outputLabel} ${sessionNumber}차 답지 생성 중`, "running");
 
           const answerPages = buildAnswerSheetPages({
             className: model.className,
@@ -2596,9 +2694,9 @@ async function handleGenerate() {
 
           const answerPdfBuffer = await renderPagesToPdfBuffer(
             answerPages,
-            `입시코드학원 ${model.className} ${sessionNumber}차 답지`
+            `입시코드학원 ${outputLabel} ${sessionNumber}차 답지`
           );
-          const answerFileName = `${safeClassName}_${sessionNumber}차_답지.pdf`;
+          const answerFileName = `${fileStem}_답지.pdf`;
           await writeGeneratedPdfFile(
             generationTarget,
             safeClassName,

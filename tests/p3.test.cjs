@@ -88,7 +88,7 @@ test('O02 synchronous saving retains the final keystroke in both groups without 
     globalThis.saved='';elements.storageWarning={hidden:true};elements.classList={};
     getSettings=()=>({questionCount:100,sessionCount:5});
     setStoredStateRaw=text=>{saved=text;return true};
-    globalThis.cards=Array.from({length:20},(_,i)=>({dataset:{classId:String(i)},querySelector:selector=>({value:selector==='.class-name-input'?'반 '+i:Array.from({length:500},(_,j)=>'word'+j+'\\t단어 뜻 '+j).join('\\n')})}));
+    globalThis.cards=Array.from({length:20},(_,i)=>({dataset:{classId:String(i)},querySelectorAll:()=>[],querySelector:selector=>({value:selector==='.class-name-input'?'반 '+i:Array.from({length:500},(_,j)=>'word'+j+'\\t단어 뜻 '+j).join('\\n')})}));
     collectClassCards=()=>cards;getClassCardQuizMode=()=> 'word-to-meaning';
     state.presets['tue-thu'].classes=[{className:'다른 그룹',rawText:'keep\\t보존'}];
   `);
