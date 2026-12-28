@@ -17,6 +17,7 @@ const FIREBASE_CONFIG_GLOBAL_KEYS = [
   "firebaseConfig",
 ];
 const DEFAULT_CLASS_QUIZ_MODE = "word-to-meaning";
+const CLASS_QUIZ_MODES = [DEFAULT_CLASS_QUIZ_MODE, "meaning-to-word", "mixed"];
 const PRINTABLE_ITEMS_PER_PAGE = 50;
 const CLASS_PRESET_CONFIG = [
   { id: "mon-wed", label: "월/수 반" },
@@ -1229,10 +1230,10 @@ function parseClassVocabulary(rawText, vocabulary) {
 }
 
 function normalizeQuizMode(value, fallback = DEFAULT_CLASS_QUIZ_MODE) {
-  const normalizedFallback = ["word-to-meaning", "meaning-to-word"].includes(fallback)
+  const normalizedFallback = CLASS_QUIZ_MODES.includes(fallback)
     ? fallback
     : DEFAULT_CLASS_QUIZ_MODE;
-  return ["word-to-meaning", "meaning-to-word"].includes(value)
+  return CLASS_QUIZ_MODES.includes(value)
     ? value
     : normalizedFallback;
 }
@@ -1360,7 +1361,7 @@ function normalizeSnapshotImport(snapshot) {
         preset.classes.some((item) => !isRecord(item) ||
           typeof item.className !== "string" || typeof item.rawText !== "string" ||
           (item.classId !== undefined && typeof item.classId !== "string") ||
-          (item.quizMode !== undefined && !["word-to-meaning", "meaning-to-word"].includes(item.quizMode)) ||
+          (item.quizMode !== undefined && !CLASS_QUIZ_MODES.includes(item.quizMode)) ||
           (item.vocabularyLevel !== undefined && !isVocabularyLevel(item.vocabularyLevel)) ||
           (item.vocabulary !== undefined && !isVocabularySelection(item.vocabulary)) ||
           (item.additionalVocabulary !== undefined && (!Array.isArray(item.additionalVocabulary) ||
@@ -2164,7 +2165,7 @@ function validateClassModels(classModels, settings, options = {}) {
       ranges.add(rangeKey);
     }
 
-    if (settings.meaningMode === "all-pos" && model.quizMode === "word-to-meaning") {
+    if (settings.meaningMode === "all-pos" && model.quizMode !== "meaning-to-word") {
       for (const entry of model.parsed.entries) {
         const missing = splitMeaningByPartOfSpeech(entry.meaning).filter((group) => !group.meaning);
         if (missing.length) {
@@ -3020,7 +3021,7 @@ function buildPrintablePage({
   const columns = splitIntoColumns(items, columnCount);
   let offset = itemStartIndex;
   const columnMarkup = columns.map((column) => {
-    const markup = renderSheetColumn(column, offset, quizMode, { answerKey, meaningMode });
+    const markup = renderSheetColumn(column, offset, quizMode, { answerKey, meaningMode, totalItemCount });
     offset += column.length;
     return markup;
   });
@@ -3083,7 +3084,9 @@ function buildPrintablePage({
       <div class="sheet-info-card">
         <span>출제</span>
         <strong>${escapeHtml(
-          quizMode === "word-to-meaning"
+          quizMode === "mixed"
+            ? `영→한 ${Math.ceil(totalItemCount / 2)} · 한→영 ${Math.floor(totalItemCount / 2)}`
+            : quizMode === "word-to-meaning"
             ? meaningMode === "all-pos" ? "영단어 -> 뜻 (품사별)" : "영단어 -> 뜻"
             : "뜻 -> 영단어"
         )}</strong>
@@ -3111,7 +3114,7 @@ function buildPrintablePage({
 
 function buildMatchingPrintablePage(options) {
   let selectedPage;
-  const allParts = options.meaningMode === "all-pos" && options.quizMode === "word-to-meaning";
+  const allParts = options.meaningMode === "all-pos" && options.quizMode !== "meaning-to-word";
   for (const compact of allParts ? [false] : [false, true]) {
     const pair = [false, true].map((answerKey) => buildPrintablePage({ ...options, answerKey }));
     pair.forEach((page) => {
@@ -3149,7 +3152,7 @@ function paginatePrintablePages(pages) {
     const fits = singlePage.getBoundingClientRect().height <= 1123;
     singlePage.remove();
     if (fits) return [singlePage];
-    if (!options.vocabularyLabel && (options.meaningMode !== "all-pos" || options.quizMode !== "word-to-meaning")) {
+    if (!options.vocabularyLabel && (options.meaningMode !== "all-pos" || options.quizMode === "meaning-to-word")) {
       throw new Error(`${options.className}: ${options.items.length}문항의 단어·뜻이 길어 한 페이지에 들어가지 않습니다. 한 문항의 긴 설명을 줄이거나 문항 수를 줄여 주세요. 글자를 축소하거나 내용을 자르지 않았습니다.`);
     }
   }
@@ -3181,13 +3184,17 @@ function paginatePrintablePages(pages) {
 }
 
 function renderSheetColumn(entries, baseIndex, quizMode, options = {}) {
-  const { answerKey = false, meaningMode = DEFAULT_SETTINGS.meaningMode } = options;
+  const { answerKey = false, meaningMode = DEFAULT_SETTINGS.meaningMode, totalItemCount = entries.length } = options;
   return `
     <div class="sheet-column">
       ${entries
         .map((entry, index) => {
-          const { prompt, answer } = getPromptAndAnswer(entry, quizMode);
-          const groups = meaningMode === "all-pos" && quizMode === "word-to-meaning"
+          const questionIndex = baseIndex + index;
+          const direction = quizMode === "mixed"
+            ? questionIndex < Math.ceil(totalItemCount / 2) ? "word-to-meaning" : "meaning-to-word"
+            : quizMode;
+          const { prompt, answer } = getPromptAndAnswer(entry, direction);
+          const groups = meaningMode === "all-pos" && direction === "word-to-meaning"
             ? splitMeaningByPartOfSpeech(entry.meaning)
             : [];
           const missing = groups.find((group) => !group.meaning);
@@ -3203,7 +3210,7 @@ function renderSheetColumn(entries, baseIndex, quizMode, options = {}) {
           return `
             <div class="sheet-row">
               <div class="sheet-row-top">
-                <span class="sheet-num">${baseIndex + index + 1}.</span>
+                <span class="sheet-num">${questionIndex + 1}.</span>
                 <span class="sheet-prompt">${escapeHtml(prompt)}</span>
               </div>
               ${answerMarkup}

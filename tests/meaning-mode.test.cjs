@@ -102,3 +102,47 @@ test('a tagged POS without a definition blocks all-POS generation before folder 
   assert.equal(run('calls.targets'),0);
   assert.throws(()=>run(`renderSheetColumn([{word:'late',meaning:'[형] 늦은 [부]'}],0,'word-to-meaning',{meaningMode:'all-pos'})`),/부.*뜻|뜻.*부/);
 });
+
+test('mixed direction splits 50 and 57 questions across columns and pages by overall number', () => {
+  const { run } = app();
+  const prompts = html => Array.from(html.matchAll(/class="sheet-prompt">([^<]*)/g), match => match[1]);
+  for (const count of [50, 57]) {
+    const rendered = run(`
+      (() => {
+        const items=Array.from({length:${count}},(_,i)=>({word:'word'+(i+1),meaning:'뜻'+(i+1)}));
+        const chunks=chunkItems(items,50);
+        let offset=0;
+        return chunks.flatMap(items=>splitIntoColumns(items,4).map(column=>{
+          const options={totalItemCount:${count}};
+          const quiz=renderSheetColumn(column,offset,'mixed',options);
+          const key=renderSheetColumn(column,offset,'mixed',{...options,answerKey:true});
+          offset+=column.length;
+          return [quiz,key];
+        }));
+      })()
+    `);
+    const quiz = prompts(rendered.map(pair => pair[0]).join(''));
+    const key = prompts(rendered.map(pair => pair[1]).join(''));
+    const forward = Math.ceil(count / 2);
+    assert.equal(quiz.length,count);
+    assert.deepEqual(quiz,key);
+    assert.ok(quiz.slice(0,forward).every((prompt,index) => prompt === 'word' + (index + 1)));
+    assert.ok(quiz.slice(forward).every((prompt,index) => prompt === '뜻' + (forward + index + 1)));
+  }
+});
+
+test('mixed direction displays POS blanks only for forward questions and survives v1 restore', () => {
+  const { run, context } = app();
+  context.savedSnapshot = snapshot();
+  run(`
+    savedSnapshot.presets['mon-wed'].classes[0].quizMode='mixed';
+    globalThis.items=Array.from({length:5},(_,i)=>({word:'word'+i,meaning:'[형] 늦은; [부] 늦게'}));
+  `);
+  assert.equal(run("normalizeSnapshotImport(savedSnapshot).presets['mon-wed'].classes[0].quizMode"),'mixed');
+  const quiz = run("renderSheetColumn(items,0,'mixed',{meaningMode:'all-pos'})");
+  assert.equal((quiz.match(/class="sheet-pos-blank"/g)||[]).length,6);
+  assert.equal((quiz.match(/class="sheet-answer-line"/g)||[]).length,2);
+  const key = run("renderSheetColumn(items,0,'mixed',{meaningMode:'all-pos',answerKey:true})");
+  assert.deepEqual(Array.from(key.matchAll(/class="sheet-answer-text">([^<]*)/g), match => match[1]),
+    ['[형] 늦은; [부] 늦게','[형] 늦은; [부] 늦게','[형] 늦은; [부] 늦게','word3','word4']);
+});
