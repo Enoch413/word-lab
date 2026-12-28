@@ -88,9 +88,10 @@ test('an active level requires an explicit DAY and never prints the manual draft
   assert.deepEqual(Array.from(run('words')), ['apple']);
 });
 
-test('one class produces separate quiz/key files for different levels and multiple DAYs within a level', async () => {
+test('one class combines selected days and randomly samples one shared quiz/key set', async () => {
   const { run } = withCatalog(generationApp());
   run(`
+    getSettings=()=>({questionCount:50,sessionCount:1,meaningMode:'single'});
     const item=state.presets['mon-wed'].classes[0];
     item.vocabulary={level:1,day:3,limit:false};
     item.additionalVocabulary=[{level:3,day:8,limit:false},{level:1,day:5,limit:true}];
@@ -100,17 +101,18 @@ test('one class produces separate quiz/key files for different levels and multip
   `);
   await run('handleGenerate()');
   const sheets = run('sheets');
-  assert.deepEqual(Array.from(sheets, sheet => sheet.items.length), [20, 20, 30, 30, 5, 5]);
-  for (const [index, marker] of [[0, 'Lv.01 DAY 03'], [2, 'Lv.03 DAY 08'], [4, 'Lv.01 DAY 05']]) {
-    assert.equal(sheets[index].className, 'Original');
-    assert.equal(sheets[index].vocabularyLabel, marker);
-    assert.equal(sheets[index + 1].vocabularyLabel, marker);
-    assert.equal(sheets[index].items, sheets[index + 1].items);
-  }
+  assert.deepEqual(Array.from(sheets, sheet => sheet.items.length), [50, 50]);
+  assert.equal(sheets[0].className, 'Original');
+  assert.equal(sheets[0].vocabularyLabel, 'Lv.01 DAY 03, Lv.03 DAY 08, Lv.01 DAY 05');
+  assert.equal(sheets[1].vocabularyLabel, sheets[0].vocabularyLabel);
+  assert.deepEqual(sheets[0].items, sheets[1].items);
+  const sourceIds = ['parseClassVocabulary("",{level:1,day:3,limit:false}).entries',
+    'parseClassVocabulary("",{level:3,day:8,limit:false}).entries',
+    'parseClassVocabulary("",{level:1,day:5,limit:true}).entries'].flatMap(code => Array.from(run(code), entry => entry.id));
+  assert.equal(new Set(sheets[0].items.map(item => item.id)).size, 50);
+  assert.ok(sheets[0].items.every(item => sourceIds.includes(item.id)));
   const paths = Array.from(run('calls.zipEntries'), entry => entry.path).filter(name => name.endsWith('.pdf'));
-  assert.deepEqual(paths, ['Lv.01_DAY_03', 'Lv.03_DAY_08', 'Lv.01_DAY_05'].flatMap(marker =>
-    ['.pdf', '_답지.pdf'].map(suffix => `Teacher_2030-01-02/Original/Original_${marker}_1차${suffix}`)
-  ));
+  assert.deepEqual(paths, ['Teacher_2030-01-02/Original/Original_1차.pdf','Teacher_2030-01-02/Original/Original_1차_답지.pdf']);
   assert.equal(run("calls.snapshots[0].presets['mon-wed'].classes[0].additionalVocabulary.length"), 2);
 });
 

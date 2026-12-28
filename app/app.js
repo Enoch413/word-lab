@@ -1197,19 +1197,33 @@ function getCardVocabularyState(card) {
 function buildClassModels({ className, quizMode, rawText, vocabularyLevel, vocabulary, additionalVocabulary = [] }, classIndex, parsedRanges = []) {
   const selections = vocabulary ? [vocabulary, ...additionalVocabulary] : [undefined];
   const needsVocabularyDay = Boolean(vocabularyLevel && !vocabulary);
-  return selections.map((selection, index) => ({
+  const parsed = selections.map((selection, index) =>
+    parsedRanges[index] || parseClassVocabulary(needsVocabularyDay ? "" : rawText, selection)
+  );
+  return [{
     className: className.trim(),
     classIndex,
     quizMode,
-    vocabulary: selection,
+    vocabulary: vocabulary || undefined,
+    vocabularySelections: selections.filter(Boolean),
     needsVocabularyDay,
     multipleRanges: selections.length > 1,
-    parsed: parsedRanges[index] || parseClassVocabulary(needsVocabularyDay ? "" : rawText, selection),
-  }));
+    parsed: {
+      entries: parsed.flatMap((range) => range.entries),
+      invalidLines: parsed.flatMap((range) => range.invalidLines),
+      mergedCount: parsed.reduce((count, range) => count + range.mergedCount, 0),
+      vocabularyUnavailable: parsed.some((range) => range.vocabularyUnavailable),
+    },
+  }];
 }
 
 function getVocabularyLabel({ level, day }) {
   return `Lv.${String(level).padStart(2, "0")} DAY ${String(day).padStart(2, "0")}`;
+}
+
+function getVocabularySelectionLabel(selections) {
+  if (!selections?.length) return "";
+  return selections.map(getVocabularyLabel).join(", ");
 }
 
 function parseClassVocabulary(rawText, vocabulary) {
@@ -2054,7 +2068,9 @@ function filterPrintableClassModels(classModels) {
 }
 
 function getEffectiveQuestionCount(model, settings) {
-  if (model.vocabulary && !model.vocabulary.limit) return model.parsed.entries.length;
+  if (model.vocabularySelections?.length === 1 && !model.vocabularySelections[0].limit) {
+    return model.parsed.entries.length;
+  }
   return Math.max(
     0,
     Math.min(settings.questionCount, model.parsed.entries.length)
@@ -2112,7 +2128,8 @@ function validateClassModels(classModels, settings, options = {}) {
   meaningfulModels.forEach((model, index) => {
     const classIndex = model.classIndex ?? index;
     const classLabel = model.className || `${classIndex + 1}번 반`;
-    const label = model.vocabulary ? `${classLabel} · ${getVocabularyLabel(model.vocabulary)}` : classLabel;
+    const vocabularyLabel = getVocabularySelectionLabel(model.vocabularySelections);
+    const label = vocabularyLabel ? `${classLabel} · ${vocabularyLabel}` : classLabel;
     const folderKey = sanitizeFilePart(
       model.className || `class-${index + 1}`
     ).toLocaleLowerCase();
@@ -2156,8 +2173,8 @@ function validateClassModels(classModels, settings, options = {}) {
     }
     names.set(folderKey, classIndex);
 
-    if (model.vocabulary) {
-      const rangeKey = `${classIndex}:${getVocabularyLabel(model.vocabulary)}`;
+    for (const selection of model.vocabularySelections || []) {
+      const rangeKey = `${classIndex}:${getVocabularyLabel(selection)}`;
       if (ranges.has(rangeKey)) {
         messages.push({ type: "error", text: `${label}: 같은 레벨과 DAY가 이미 선택되어 있습니다.`, classIndex, field: "vocabulary" });
         return;
@@ -2177,8 +2194,8 @@ function validateClassModels(classModels, settings, options = {}) {
 
     const questionCount = getEffectiveQuestionCount(model, settings);
 
-    const wordField = model.vocabulary ? "vocabulary" : "rawText";
-    if ((!model.vocabulary || model.vocabulary.limit) && questionCount < settings.questionCount) {
+    const wordField = model.vocabularySelections?.length ? "vocabulary" : "rawText";
+    if (questionCount < settings.questionCount) {
       messages.push({
         type: "warning",
         text: `${label}: 단어가 ${model.parsed.entries.length}개이므로 문항은 ${questionCount}개만 출력됩니다.`,
@@ -2641,8 +2658,7 @@ async function handleGenerate() {
 
       for (const model of printableClassModels) {
         const safeClassName = sanitizeFilePart(model.className);
-        const vocabularyLabel = model.vocabulary ? getVocabularyLabel(model.vocabulary) : "";
-        const rangeName = model.multipleRanges ? `_${vocabularyLabel.replaceAll(" ", "_")}` : "";
+        const vocabularyLabel = getVocabularySelectionLabel(model.vocabularySelections);
         const outputLabel = vocabularyLabel ? `${model.className} · ${vocabularyLabel}` : model.className;
         const questionCount = getEffectiveQuestionCount(model, settings);
         const sessionBundles = buildSessionBundles(
@@ -2674,7 +2690,7 @@ async function handleGenerate() {
             pages,
             `입시코드학원 ${outputLabel} ${sessionNumber}차 단어시험지`
           );
-          const fileStem = `${safeClassName}${rangeName}_${sessionNumber}차`;
+          const fileStem = `${safeClassName}_${sessionNumber}차`;
           const fileName = `${fileStem}.pdf`;
           await writeGeneratedPdfFile(generationTarget, safeClassName, fileName, pdfBuffer);
           zipEntries.push({
