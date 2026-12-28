@@ -1161,7 +1161,45 @@ function sanitizeSavedClasses(classes, fallbackQuizMode = DEFAULT_CLASS_QUIZ_MOD
     className: String(classData?.className || ""),
     rawText: String(classData?.rawText || ""),
     quizMode: normalizeQuizMode(classData?.quizMode, fallbackQuizMode),
+    ...(isVocabularySelection(classData?.vocabulary) ? { vocabulary: classData.vocabulary } : {}),
   }));
+}
+
+function isVocabularySelection(selection) {
+  return Number.isInteger(selection?.level) && selection.level >= 1 && selection.level <= 6 &&
+    Number.isInteger(selection.day) && selection.day >= 1 && selection.day <= (selection.level === 6 ? 30 : 60) &&
+    typeof selection.limit === "boolean";
+}
+
+function getCardVocabulary(card) {
+  const level = Number(card.querySelector(".vocabulary-level")?.value);
+  if (!level) return undefined;
+  return {
+    level,
+    day: Number(card.querySelector(".vocabulary-day").value),
+    limit: card.querySelector(".vocabulary-limit").checked,
+  };
+}
+
+function getVocabularyLabel({ level, day }) {
+  return `Lv.${String(level).padStart(2, "0")} DAY ${String(day).padStart(2, "0")}`;
+}
+
+function parseClassVocabulary(rawText, vocabulary) {
+  if (!vocabulary) return parseVocabulary(rawText);
+  const { level, day } = vocabulary;
+  const daySize = level === 6 ? 57 : 15 + level * 5;
+  const count = level === 6 && day === 30 ? 46 : daySize;
+  const start = (day - 1) * daySize;
+  const rows = isVocabularySelection(vocabulary) && window.WORD_LAB_VOCABULARY?.[level - 1]?.slice(start, start + count);
+  if (!rows || rows.length !== count) {
+    return { entries: [], invalidLines: [], mergedCount: 0, vocabularyUnavailable: true };
+  }
+  const entries = rows.map((row, index) => {
+    const [word, meaning] = row.split("\t");
+    return { id: `voca-${level}-${start + index}`, word, meaning };
+  });
+  return { entries, invalidLines: [], mergedCount: 0 };
 }
 
 function normalizeQuizMode(value, fallback = DEFAULT_CLASS_QUIZ_MODE) {
@@ -1246,6 +1284,7 @@ function captureActivePresetClassesFromDom() {
     className: card.querySelector(".class-name-input").value,
     rawText: card.querySelector(".paste-area").value,
     quizMode: getClassCardQuizMode(card),
+    vocabulary: getCardVocabulary(card),
   }));
 }
 
@@ -1295,7 +1334,8 @@ function normalizeSnapshotImport(snapshot) {
         preset.classes.some((item) => !isRecord(item) ||
           typeof item.className !== "string" || typeof item.rawText !== "string" ||
           (item.classId !== undefined && typeof item.classId !== "string") ||
-          (item.quizMode !== undefined && !["word-to-meaning", "meaning-to-word"].includes(item.quizMode)))) {
+          (item.quizMode !== undefined && !["word-to-meaning", "meaning-to-word"].includes(item.quizMode)) ||
+          (item.vocabulary !== undefined && !isVocabularySelection(item.vocabulary)))) {
       throw new Error("복원 파일의 반 이름·단어·설정 형식이 올바르지 않습니다.");
     }
   }
@@ -1498,6 +1538,9 @@ function addClassCard(initialData = {}) {
   const card = fragment.querySelector(".class-card");
   const nameInput = card.querySelector(".class-name-input");
   const textArea = card.querySelector(".paste-area");
+  const levelInput = card.querySelector(".vocabulary-level");
+  const dayInput = card.querySelector(".vocabulary-day");
+  const limitInput = card.querySelector(".vocabulary-limit");
   const title = card.querySelector(".class-title");
   const removeBtn = card.querySelector(".remove-class-btn");
   const modeInputs = Array.from(card.querySelectorAll(".class-quiz-mode-input"));
@@ -1510,6 +1553,21 @@ function addClassCard(initialData = {}) {
   const initialQuizMode = normalizeQuizMode(initialData.quizMode);
   nameInput.value = initialName;
   textArea.value = initialData.rawText || "";
+  const vocabulary = initialData.vocabulary;
+  levelInput.value = vocabulary ? String(vocabulary.level) : "";
+  limitInput.checked = vocabulary?.limit ?? false;
+  const syncVocabularyControls = (day) => {
+    const usesVocabulary = Boolean(levelInput.value);
+    const days = usesVocabulary ? (levelInput.value === "6" ? 30 : 60) : 0;
+    dayInput.replaceChildren(...Array.from({ length: days }, (_, index) =>
+      new Option(`DAY ${String(index + 1).padStart(2, "0")}`, String(index + 1))
+    ));
+    if (usesVocabulary) dayInput.value = String(day);
+    card.querySelectorAll(".vocabulary-field").forEach((field) => { field.hidden = !usesVocabulary; });
+    card.querySelector(".paste-pane").hidden = usesVocabulary;
+    card.querySelector(".class-editor-grid").classList.toggle("vocabulary-preview", usesVocabulary);
+  };
+  syncVocabularyControls(vocabulary?.day ?? 1);
   title.textContent = initialName || "새 반";
   modeInputs.forEach((input) => {
     input.name = modeGroupName;
@@ -1526,6 +1584,12 @@ function addClassCard(initialData = {}) {
 
   nameInput.addEventListener("input", syncCard);
   textArea.addEventListener("input", syncCard);
+  levelInput.addEventListener("change", () => {
+    syncVocabularyControls(1);
+    syncCard();
+  });
+  dayInput.addEventListener("change", syncCard);
+  limitInput.addEventListener("change", syncCard);
   modeInputs.forEach((input) => {
     input.addEventListener("change", () => {
       persistState();
@@ -1562,7 +1626,8 @@ function addClassCard(initialData = {}) {
 
 function updateClassCard(card) {
   const rawText = card.querySelector(".paste-area").value;
-  const parsed = parseVocabulary(rawText);
+  const vocabulary = getCardVocabulary(card);
+  const parsed = parseClassVocabulary(rawText, vocabulary);
   const validCount = card.querySelector(".valid-count");
   const mergedCount = card.querySelector(".merged-count");
   const invalidCount = card.querySelector(".invalid-count");
@@ -1587,7 +1652,11 @@ function updateClassCard(card) {
     )
     .join("");
 
-  if (!parsed.entries.length) {
+  if (vocabulary) {
+    previewNote.textContent = parsed.vocabularyUnavailable
+      ? "보카코드II 단어장을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요."
+      : `보카코드II ${getVocabularyLabel(vocabulary)} · ${parsed.entries.length}개 단어${vocabulary.limit ? " · 설정한 문항 수 적용" : " · 전체 출제"}`;
+  } else if (!parsed.entries.length) {
     previewNote.textContent =
       "탭으로 구분된 단어 / 뜻 형식으로 붙여넣으면 여기서 바로 확인됩니다.";
   } else {
@@ -1871,12 +1940,16 @@ function collectClassCards() {
 }
 
 function collectClassModels() {
-  return collectClassCards().map((card, classIndex) => ({
-    classIndex,
-    className: card.querySelector(".class-name-input").value.trim(),
-    quizMode: getClassCardQuizMode(card),
-    parsed: card._parsed || parseVocabulary(card.querySelector(".paste-area").value),
-  }));
+  return collectClassCards().map((card, classIndex) => {
+    const vocabulary = getCardVocabulary(card);
+    return {
+      classIndex,
+      className: card.querySelector(".class-name-input").value.trim(),
+      quizMode: getClassCardQuizMode(card),
+      vocabulary,
+      parsed: card._parsed || parseClassVocabulary(card.querySelector(".paste-area").value, vocabulary),
+    };
+  });
 }
 
 function getClassCardQuizMode(card) {
@@ -1885,7 +1958,7 @@ function getClassCardQuizMode(card) {
 
 function filterMeaningfulClassModels(classModels) {
   return classModels.filter(
-    (model) => model.className.trim() || model.parsed.entries.length
+    (model) => model.className.trim() || model.parsed.entries.length || model.vocabulary
   );
 }
 
@@ -1896,6 +1969,7 @@ function filterPrintableClassModels(classModels) {
 }
 
 function getEffectiveQuestionCount(model, settings) {
+  if (model.vocabulary && !model.vocabulary.limit) return model.parsed.entries.length;
   return Math.max(
     0,
     Math.min(settings.questionCount, model.parsed.entries.length)
@@ -1961,6 +2035,11 @@ function validateClassModels(classModels, settings, options = {}) {
       return;
     }
 
+    if (model.parsed.vocabularyUnavailable) {
+      messages.push({ type: "error", text: `${label}: 보카코드II 단어장을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.`, classIndex, field: "vocabulary" });
+      return;
+    }
+
     if (model.parsed.invalidLines?.length) {
       const lines = model.parsed.invalidLines.map((line) => line.lineNumber).join(", ");
       messages.push({ type: "warning", text: `${label}: ${lines}번째 줄의 입력 형식이 올바르지 않아 제외했습니다. 단어·뜻과 닫히지 않은 따옴표를 확인해 주세요.`, classIndex, field: "rawText" });
@@ -1989,18 +2068,20 @@ function validateClassModels(classModels, settings, options = {}) {
       for (const entry of model.parsed.entries) {
         const missing = splitMeaningByPartOfSpeech(entry.meaning).filter((group) => !group.meaning);
         if (missing.length) {
-          messages.push({ type: "error", text: `${label}: ${entry.word}의 ${missing.map((group) => `[${group.part}]`).join(", ")} 뜻이 비어 있습니다. 품사별 뜻을 입력해 주세요.`, classIndex, field: "rawText" });
+          const hint = model.vocabulary ? "다른 DAY를 고르거나 뜻 하나만 보기로 출제해 주세요." : "품사별 뜻을 입력해 주세요.";
+          messages.push({ type: "error", text: `${label}: ${entry.word}의 ${missing.map((group) => `[${group.part}]`).join(", ")} 뜻이 비어 있습니다. ${hint}`, classIndex, field: model.vocabulary ? "vocabulary" : "rawText" });
         }
       }
     }
 
     const questionCount = getEffectiveQuestionCount(model, settings);
 
-    if (questionCount < settings.questionCount) {
+    const wordField = model.vocabulary ? "vocabulary" : "rawText";
+    if ((!model.vocabulary || model.vocabulary.limit) && questionCount < settings.questionCount) {
       messages.push({
         type: "warning",
         text: `${label}: 단어가 ${model.parsed.entries.length}개이므로 문항은 ${questionCount}개만 출력됩니다.`,
-        classIndex, field: "rawText",
+        classIndex, field: wordField,
       });
     }
 
@@ -2009,7 +2090,7 @@ function validateClassModels(classModels, settings, options = {}) {
       messages.push({
         type: "warning",
         text: `${label}: 차수 간 완전 무중복은 불가능합니다. ${model.parsed.entries.length}개 단어로 ${settings.sessionCount}차 x ${questionCount}문항을 만들면 총 ${totalNeeded}칸이 필요합니다.`,
-        classIndex, field: "rawText",
+        classIndex, field: wordField,
       });
     } else if (options.includeSuccess && questionCount) {
       messages.push({
@@ -2046,8 +2127,9 @@ function setValidationNotes(messages) {
     const cardMessages = messages.filter((message) => message.classIndex === classIndex);
     note.hidden = !cardMessages.length;
     note.innerHTML = cardMessages.map((message) => `<div>${escapeHtml(prefixMessage(message))}</div>`).join("");
-    for (const [field, selector] of [["className", ".class-name-input"], ["rawText", ".paste-area"]]) {
+    for (const [field, selector] of [["className", ".class-name-input"], ["rawText", ".paste-area"], ["vocabulary", ".vocabulary-level"]]) {
       const input = card.querySelector(selector);
+      if (!input) continue;
       input.removeAttribute("aria-invalid");
       input.removeAttribute("aria-describedby");
       if (cardMessages.some((message) => message.field === field)) {
@@ -2404,7 +2486,8 @@ async function handleGenerate() {
     classIndex,
     className: item.className.trim(),
     quizMode: item.quizMode,
-    parsed: parseVocabulary(item.rawText),
+    vocabulary: item.vocabulary,
+    parsed: parseClassVocabulary(item.rawText, item.vocabulary),
   }));
   const classModels = filterMeaningfulClassModels(allClassModels);
   const printableClassModels = filterPrintableClassModels(classModels);
@@ -2422,7 +2505,8 @@ async function handleGenerate() {
     showToast(blockingErrors[0].text);
     const firstError = blockingErrors[0];
     const card = collectClassCards()[firstError.classIndex];
-    const input = card?.querySelector(firstError.field === "rawText" ? ".paste-area" : ".class-name-input");
+    const selector = { rawText: ".paste-area", vocabulary: ".vocabulary-level", className: ".class-name-input" }[firstError.field];
+    const input = selector && card?.querySelector(selector);
     (input || elements.questionCountInput).focus();
     return;
   }
@@ -2459,6 +2543,7 @@ async function handleGenerate() {
 
       for (const model of printableClassModels) {
         const safeClassName = sanitizeFilePart(model.className);
+        const vocabularyLabel = model.vocabulary ? getVocabularyLabel(model.vocabulary) : "";
         const questionCount = getEffectiveQuestionCount(model, settings);
         const sessionBundles = buildSessionBundles(
           model.parsed.entries,
@@ -2481,6 +2566,7 @@ async function handleGenerate() {
             items,
             quizMode: model.quizMode,
             meaningMode: settings.meaningMode,
+            vocabularyLabel,
             dateLabel,
           });
 
@@ -2504,6 +2590,7 @@ async function handleGenerate() {
             items,
             quizMode: model.quizMode,
             meaningMode: settings.meaningMode,
+            vocabularyLabel,
             dateLabel,
           });
 
@@ -2750,6 +2837,7 @@ function buildSheetPages({
   items,
   quizMode,
   meaningMode = DEFAULT_SETTINGS.meaningMode,
+  vocabularyLabel,
   dateLabel,
 }) {
   return buildPrintablePages({
@@ -2758,6 +2846,7 @@ function buildSheetPages({
     items,
     quizMode,
     meaningMode,
+    vocabularyLabel,
     dateLabel,
     answerKey: false,
   });
@@ -2769,6 +2858,7 @@ function buildAnswerSheetPages({
   items,
   quizMode,
   meaningMode = DEFAULT_SETTINGS.meaningMode,
+  vocabularyLabel,
   dateLabel,
 }) {
   return buildPrintablePages({
@@ -2777,6 +2867,7 @@ function buildAnswerSheetPages({
     items,
     quizMode,
     meaningMode,
+    vocabularyLabel,
     dateLabel,
     answerKey: true,
   });
@@ -2788,6 +2879,7 @@ function buildPrintablePages({
   items,
   quizMode,
   meaningMode,
+  vocabularyLabel,
   dateLabel,
   answerKey,
 }) {
@@ -2800,6 +2892,7 @@ function buildPrintablePages({
     items: pageItems,
     quizMode,
     meaningMode,
+    vocabularyLabel,
     dateLabel,
     answerKey,
     itemStartIndex: index * PRINTABLE_ITEMS_PER_PAGE,
@@ -2815,6 +2908,7 @@ function buildPrintablePage({
   items,
   quizMode,
   meaningMode = DEFAULT_SETTINGS.meaningMode,
+  vocabularyLabel = "",
   dateLabel,
   answerKey,
   itemStartIndex = 0,
@@ -2868,7 +2962,7 @@ function buildPrintablePage({
   page.innerHTML = `
     <header class="sheet-header">
       <div class="sheet-header-copy">
-        <div class="sheet-brand">입시코드학원</div>
+        <div class="sheet-brand">입시코드학원${vocabularyLabel ? ` · ${escapeHtml(vocabularyLabel)}` : ""}</div>
         <div class="sheet-title">${title}</div>
       </div>
       <div class="sheet-header-side">
@@ -2911,7 +3005,7 @@ function buildPrintablePage({
     </footer>
   `;
 
-  page._printOptions = { className, sessionNumber, items, quizMode, meaningMode, dateLabel, answerKey, itemStartIndex, totalItemCount, pageNumber, pageCount };
+  page._printOptions = { className, sessionNumber, items, quizMode, meaningMode, vocabularyLabel, dateLabel, answerKey, itemStartIndex, totalItemCount, pageNumber, pageCount };
   return page;
 }
 
@@ -2955,7 +3049,7 @@ function paginatePrintablePages(pages) {
     const fits = singlePage.getBoundingClientRect().height <= 1123;
     singlePage.remove();
     if (fits) return [singlePage];
-    if (options.meaningMode !== "all-pos" || options.quizMode !== "word-to-meaning") {
+    if (!options.vocabularyLabel && (options.meaningMode !== "all-pos" || options.quizMode !== "word-to-meaning")) {
       throw new Error(`${options.className}: ${options.items.length}문항의 단어·뜻이 길어 한 페이지에 들어가지 않습니다. 한 문항의 긴 설명을 줄이거나 문항 수를 줄여 주세요. 글자를 축소하거나 내용을 자르지 않았습니다.`);
     }
   }

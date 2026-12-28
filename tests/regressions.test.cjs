@@ -18,6 +18,7 @@ function element() {
     removeAttribute(key) { attributes.delete(key); },
     focus() { this.focused = true; },
     addEventListener(type, handler) { this.handlers.set(type, handler); },
+    replaceChildren() {},
     querySelectorAll() { return []; },
   };
 }
@@ -306,7 +307,7 @@ test('F01 the actual delete handler preserves cancelled input and captures a rec
   const { run, context, ids } = app();
   const cards=[];
   ids.get('class-card-template').content={cloneNode(){
-    const fields=Object.fromEntries(['.class-name-input','.paste-area','.class-title','.remove-class-btn','.class-validation'].map(key=>[key,element()]));
+    const fields=Object.fromEntries(['.class-name-input','.paste-area','.class-title','.remove-class-btn','.class-validation','.vocabulary-level','.vocabulary-day','.vocabulary-limit','.paste-pane','.class-editor-grid'].map(key=>[key,element()]));
     const card={...element(),fields,querySelector:selector=>fields[selector],querySelectorAll:()=>[],remove(){cards.splice(cards.indexOf(card),1)}};
     return {card,querySelector:()=>card};
   }};

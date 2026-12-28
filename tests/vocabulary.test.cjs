@@ -1,0 +1,99 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createHash } = require('node:crypto');
+
+const helper = fs.readFileSync(path.join(__dirname, 'regressions.test.cjs'), 'utf8').split("test('O01")[0];
+const { app, generationApp, snapshot } = new Function('require', '__dirname', helper + ';return {app,generationApp,snapshot};')(require, __dirname);
+const catalog = fs.readFileSync(path.join(__dirname, '../app/vocabulary.js'), 'utf8');
+const withCatalog = (instance = app()) => {
+  vm.runInContext(catalog, instance.context);
+  return instance;
+};
+
+test('all 330 DAYs match the ordered supplied texts, including the 46-word Lv.06 DAY 30', () => {
+  const { run } = withCatalog();
+  const expectedHashes = [
+    'c20d89eb047aab8bcf3b789885dea52d6a559fe1ec755f3da0ff4edaa0f1a053',
+    '34238641390f92f9b81e32f3044136765b792f974f986e1fa67a902fd19f7a0c',
+    '051c9a96ceb648e133a591ee025c4063c99ab9781ff86248f492f324d4c85233',
+    '3135572b41b8e28c19fe9ca445b4e9d3e25b8b0bf631e39e4d9b34c11be5505d',
+    'b472c185e561eea2e4384208845b6ac1bef3d2d6bb25672da380c682c4efca75',
+    '8e20670e3816d1ac1eacf98dd4ab8d044b3ba83d0b7d7f868a0043f92c58e3fc',
+  ];
+  [20, 25, 30, 35, 40, 57].forEach((size, index) => {
+    const level = index + 1;
+    const wordIds = new Set();
+    const text = [];
+    for (let day = 1; day <= (level === 6 ? 30 : 60); day++) {
+      const entries = run(`parseClassVocabulary('',{level:${level},day:${day},limit:false}).entries`);
+      assert.equal(entries.length, level === 6 && day === 30 ? 46 : size);
+      assert.equal(new Set(entries.map(entry => entry.word.toLowerCase())).size, entries.length);
+      for (const { id, word, meaning } of entries) {
+        assert.ok(word && meaning && !wordIds.has(id));
+        wordIds.add(id);
+        text.push(word + '\t' + meaning);
+      }
+    }
+    assert.equal(text.length, run(`window.WORD_LAB_VOCABULARY[${index}].length`));
+    assert.equal(createHash('sha256').update(text.join('\n')).digest('hex'), expectedHashes[index]);
+  });
+});
+
+test('v1 backup and autosave preserve DAY selection and manual draft, and reject an invalid DAY', () => {
+  const { context, run } = app();
+  context.original = snapshot();
+  run(`
+    original.presets['mon-wed'].classes[0].vocabulary={level:6,day:30,limit:true};
+    state.presets=normalizeSnapshotImport(original).presets;
+    captureActivePresetClassesFromDom=()=>{};
+    getSettings=()=>original.settings;
+    setCheckedValue=()=>{};
+    globalThis.saved='';
+    setStoredStateRaw=text=>{saved=text;return true};
+    getStoredStateRaw=()=>saved;
+    persistState();restoreState();
+    globalThis.backup=buildSnapshotPayload();
+  `);
+  const restored = run("normalizeSnapshotImport(backup).presets['mon-wed'].classes[0]");
+  assert.deepEqual({ ...restored.vocabulary }, { level: 6, day: 30, limit: true });
+  assert.equal(restored.rawText, 'apple\t사과');
+  run("backup.presets['mon-wed'].classes[0].vocabulary.day=31");
+  assert.throws(() => run('normalizeSnapshotImport(backup)'), /형식/);
+});
+
+test('mixed classes generate from their own source and share quiz/key items, with an optional count limit', async () => {
+  const { run } = withCatalog(generationApp());
+  run(`
+    const classes=state.presets['mon-wed'].classes;
+    classes[0].vocabulary={level:6,day:29,limit:false};
+    classes.push({className:'Lv1',rawText:'ignored\\t무시',quizMode:'meaning-to-word',vocabulary:{level:1,day:2,limit:true}});
+    classes.push({className:'Manual',rawText:'book\\t책',quizMode:'word-to-meaning'});
+    globalThis.sheets=[];
+    buildSheetPages=options=>{sheets.push(options);return []};
+    buildAnswerSheetPages=options=>{sheets.push(options);return []};
+  `);
+  await run('handleGenerate()');
+  const sheets = run('sheets');
+  assert.deepEqual(Array.from(sheets, sheet => sheet.items.length), [57, 57, 5, 5, 1, 1]);
+  assert.deepEqual(Array.from(sheets, sheet => sheet.vocabularyLabel), ['Lv.06 DAY 29', 'Lv.06 DAY 29', 'Lv.01 DAY 02', 'Lv.01 DAY 02', '', '']);
+  for (let index = 0; index < sheets.length; index += 2) assert.equal(sheets[index].items, sheets[index + 1].items);
+  assert.ok(sheets[2].items.every(item => run("parseClassVocabulary('',{level:1,day:2,limit:true}).entries").some(entry => entry.id === item.id)));
+  assert.equal(sheets[4].items[0].word, 'book');
+  assert.equal(run("calls.snapshots[0].presets['mon-wed'].classes[0].vocabulary.day"), 29);
+});
+
+test('a missing catalog blocks output without silently falling back to the pasted draft', async () => {
+  const { run } = generationApp();
+  run(`
+    state.presets['mon-wed'].classes[0].vocabulary={level:6,day:30,limit:false};
+    globalThis.permissionCalls=0;
+    ensureWritableSaveRootHandle=async()=>{permissionCalls++;return true};
+  `);
+  await run('handleGenerate()');
+  assert.equal(run('permissionCalls'), 0);
+  assert.equal(run('calls.targets'), 0);
+  assert.match(run('calls.toasts[0]'), /단어장/);
+});

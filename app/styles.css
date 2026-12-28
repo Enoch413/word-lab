@@ -791,6 +791,41 @@ button{
   min-width:0;
 }
 
+.vocabulary-controls{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:end;
+  gap:12px;
+  margin-bottom:18px;
+}
+
+.vocabulary-controls .field-block{
+  flex:1 1 160px;
+  max-width:240px;
+}
+
+.vocabulary-limit-label{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-height:48px;
+  padding-inline:4px;
+  font-size:.85rem;
+}
+
+.vocabulary-field[hidden],
+.paste-pane[hidden]{
+  display:none;
+}
+
+.class-editor-grid.vocabulary-preview{
+  grid-template-columns:minmax(0, 1fr);
+}
+
+.vocabulary-preview .preview-area{
+  min-height:0;
+}
+
 .class-editor-grid .field-block{
   gap:12px;
 }

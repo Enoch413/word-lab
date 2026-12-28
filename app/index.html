@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Lexend:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261204-pos-mode-1">
+  <link rel="stylesheet" href="./styles.css?v=voca-code-1">
 </head>
 <body>
   <div id="header">
@@ -25,7 +25,7 @@
           <div class="card-head">
             <div>
               <div class="card-label">반별 입력</div>
-              <h2>엑셀에서 붙여넣기</h2>
+              <h2>반별 출제 범위</h2>
             </div>
             <div class="card-actions">
               <button class="btn btn-ghost" type="button" id="add-class-btn">반 추가</button>
@@ -201,9 +201,31 @@
         </div>
       </div>
 
+      <div class="vocabulary-controls">
+        <label class="field-block">
+          <span class="field-title">단어 출처</span>
+          <select class="text-input vocabulary-level">
+            <option value="">직접 붙여넣기</option>
+            <option value="1">보카코드II Lv.01</option>
+            <option value="2">보카코드II Lv.02</option>
+            <option value="3">보카코드II Lv.03</option>
+            <option value="4">보카코드II Lv.04</option>
+            <option value="5">보카코드II Lv.05</option>
+            <option value="6">보카코드II Lv.06</option>
+          </select>
+        </label>
+        <label class="field-block vocabulary-field" hidden>
+          <span class="field-title">출제 DAY</span>
+          <select class="text-input vocabulary-day"></select>
+        </label>
+        <label class="vocabulary-limit-label vocabulary-field" hidden>
+          <input class="vocabulary-limit" type="checkbox">
+          설정한 문항 수로 제한
+        </label>
+      </div>
       <div class="class-validation" hidden></div>
       <div class="class-editor-grid">
-        <label class="field-block class-editor-pane">
+        <label class="field-block class-editor-pane paste-pane">
           <span class="field-title">단어 / 뜻 붙여넣기</span>
           <textarea class="paste-area" spellcheck="false" placeholder="abandon[TAB]버리다&#10;ability[TAB]능력&#10;..."></textarea>
         </label>
@@ -226,6 +248,7 @@
   <script src="./vendor/html2canvas.min.js"></script>
   <script src="./vendor/jspdf.umd.min.js"></script>
   <script src="./firebase-config.js"></script>
-  <script src="./app.js?v=20261204-pos-mode-1"></script>
+  <script src="./vocabulary.js?v=voca-code-1"></script>
+  <script src="./app.js?v=voca-code-1"></script>
 </body>
 </html>
