@@ -3079,7 +3079,7 @@ function buildPrintablePage({
   page.innerHTML = `
     <header class="sheet-header">
       <div class="sheet-header-copy">
-        <div class="sheet-brand">입시코드학원${vocabularyLabel ? ` · ${escapeHtml(vocabularyLabel)}` : ""}</div>
+        <div class="sheet-brand">입시코드학원</div>
         <div class="sheet-title">${title}</div>
       </div>
       <div class="sheet-header-side">
