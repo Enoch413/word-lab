@@ -70,7 +70,7 @@ function Resolve-RequestPath {
 
   $publicPaths = @(
     "/index.html", "/app/index.html", "/app/app.js", "/app/styles.css",
-    "/app/firebase-config.js", "/app/vocabulary.js", "/app/vendor/html2canvas.min.js", "/app/vendor/jspdf.umd.min.js"
+    "/app/firebase-config.js", "/app/vocabulary.js", "/app/workbook.js", "/app/vendor/html2canvas.min.js", "/app/vendor/jspdf.umd.min.js"
   )
   if ($publicPaths -notcontains $path) {
     return $null

@@ -9,7 +9,7 @@ fs.mkdirSync(path.join(appTarget,'vendor'),{recursive:true});
 for(const file of ['styles.css','vendor/html2canvas.min.js','vendor/jspdf.umd.min.js']) fs.copyFileSync(path.join(appRoot,file),path.join(appTarget,file));
 const source=fs.readFileSync(path.join(appRoot,'app.js'),'utf8');
 const fixtureVersion=require('node:crypto').createHash('sha256').update(source).update(fs.readFileSync(path.join(appTarget,'styles.css'))).digest('hex').slice(0,12);
-const wanted=['buildSheetPages','buildAnswerSheetPages','buildPrintablePages','buildPrintablePage','buildMatchingPrintablePage','paginatePrintablePages','renderSheetColumn','splitMeaningByPartOfSpeech','normalizeCell','getPromptAndAnswer','splitIntoColumns','chunkItems','escapeHtml','renderPagesToPdfBuffer','waitForLayout','hasNativeHost','withOutputLock','createZipArchive','normalizeZipPath','toUint8Array','computeCrc32','getCrc32Table','getDosDateTime'];
+const wanted=['buildSheetPages','buildAnswerSheetPages','buildPrintablePages','buildPrintablePage','buildMatchingPrintablePage','paginatePrintablePages','renderSheetColumn','splitMeaningByPartOfSpeech','normalizeCell','getPromptAndAnswer','splitIntoColumns','chunkItems','escapeHtml','renderPagesToPdfBuffer','appendPrintablePages','waitForLayout','hasNativeHost','withOutputLock','createZipArchive','normalizeZipPath','toUint8Array','computeCrc32','getCrc32Table','getDosDateTime'];
 const functions=wanted.map(name=>{
   const match=source.match(new RegExp('(?:async )?function '+name+'\\([^]*?(?=\\n(?:async )?function |$)'));
   if(!match) throw new Error(name);

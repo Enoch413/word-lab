@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Lexend:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=zip-download-1">
+  <link rel="stylesheet" href="./styles.css?v=workbook-print-2">
 </head>
 <body>
   <div id="header">
@@ -16,6 +16,7 @@
       <h1>WORD LAB</h1>
     </div>
     <div class="badge">WORKSPACE</div>
+    <button type="button" id="workbook-open" class="btn btn-ghost" aria-controls="workbook" aria-expanded="false">시험지 보관함</button>
   </div>
 
   <div class="page-shell">
@@ -39,16 +40,6 @@
     </main>
     <aside class="hero-panel sidebar-panel">
       <div class="sidebar-stack">
-        <section class="control-card save-root-card">
-          <div class="field-block">
-            <label class="field-title">저장 루트</label>
-            <div class="save-root-box">
-              <div id="save-root-status" aria-live="polite">미연결</div>
-              <button class="btn btn-blue" type="button" id="pick-folder-btn">저장 폴더 연결</button>
-            </div>
-          </div>
-        </section>
-
         <section class="control-card">
           <div class="field-block">
             <label class="field-title" for="meaning-mode">뜻 작성 방식</label>
@@ -62,7 +53,14 @@
 
         <section class="action-card action-card-sidebar">
           <button class="btn btn-green btn-xl" type="button" id="download-zip-btn">ZIP 바로 다운로드</button>
-          <button class="btn btn-ghost" type="button" id="generate-btn">지정 폴더에 저장</button>
+          <details class="output-options">
+            <summary>지정 폴더에 저장</summary>
+            <div class="save-root-box">
+              <div id="save-root-status" aria-live="polite">미연결</div>
+              <button class="btn btn-blue" type="button" id="pick-folder-btn">저장 폴더 연결</button>
+            </div>
+            <button class="btn btn-ghost" type="button" id="generate-btn">PDF와 ZIP 저장</button>
+          </details>
         </section>
 
         <section class="summary-card summary-card-compact">
@@ -167,6 +165,85 @@
 
   </div>
 
+  <section class="workbook" id="workbook" aria-labelledby="workbook-heading" hidden>
+    <header class="card-head">
+      <div>
+        <h2 id="workbook-heading" tabindex="-1">시험지 보관함</h2>
+        <p>반별 시험지와 학생 점수를 기록하는 워크북일지입니다.</p>
+      </div>
+      <button type="button" class="btn btn-ghost" id="workbook-close">출제 화면으로</button>
+    </header>
+    <p id="workbook-status" class="status-panel info" role="status" aria-live="polite"></p>
+    <p id="workbook-login" hidden><a href="https://enoch413.github.io/code-lab/" target="_blank" rel="noopener">CODE LAB 로그인</a> 후 보관함을 다시 열어 주세요.</p>
+    <fieldset id="workbook-controls" hidden>
+      <div class="workbook-filters">
+        <label class="field-block">시험 날짜 <input class="text-input" type="date" id="workbook-date" required></label>
+        <label class="field-block">목록에 표시할 반 <select class="text-input" id="workbook-class"></select></label>
+        <button type="button" class="btn btn-ghost" id="workbook-refresh">새로고침</button>
+        <details id="workbook-registration-options" hidden>
+          <summary>등록 옵션</summary>
+          <button type="button" class="btn btn-ghost" id="workbook-new">보관함에서 직접 등록</button>
+        </details>
+      </div>
+      <div class="workbook-tabs" role="tablist" aria-label="시험지 보관함 작업">
+        <button type="button" class="btn btn-ghost" role="tab" id="workbook-print-tab" aria-controls="workbook-view" aria-selected="true">시험지 출력</button>
+        <button type="button" class="btn btn-ghost" role="tab" id="workbook-grade-tab" aria-controls="workbook-view" aria-selected="false" tabindex="-1">채점</button>
+      </div>
+      <div id="workbook-view" role="tabpanel" aria-labelledby="workbook-print-tab">
+        <div class="workbook-toolbar" id="workbook-daily"></div>
+        <div id="workbook-list"></div>
+      </div>
+    </fieldset>
+    <dialog id="workbook-range-editor" aria-labelledby="workbook-range-heading">
+      <form id="workbook-range-form">
+        <p class="workbook-dialog-heading" id="workbook-range-heading">학생별 범위 수정</p>
+        <p id="workbook-range-class"></p>
+        <div id="workbook-range-students"></div>
+        <label class="field-block"><span><input type="checkbox" id="workbook-range-common"> 이 반의 붙여넣기 단어도 교체</span></label>
+        <label class="field-block" id="workbook-range-common-label" hidden>새 공통 단어
+          <textarea class="paste-area" id="workbook-range-pasted" placeholder="단어와 뜻을 탭으로 구분해 붙여넣으세요"></textarea>
+          <span class="field-help">빈칸으로 저장하면 기존 공통 단어가 제거됩니다.</span>
+        </label>
+        <p id="workbook-range-status" role="status"></p>
+        <div class="workbook-toolbar">
+          <button type="submit" class="btn btn-green" id="workbook-range-save">변경한 범위 저장</button>
+          <button type="button" class="btn btn-ghost" id="workbook-range-close">닫기</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="workbook-editor">
+      <form id="workbook-form">
+        <h3 id="workbook-editor-heading">시험 등록</h3>
+        <p id="workbook-editor-scope"></p>
+        <label class="field-block" id="workbook-draft-label">출제 화면에서 가져오기 <select class="text-input" id="workbook-draft"></select></label>
+        <div class="workbook-filters" id="workbook-editor-settings">
+          <label class="field-block">시험 이름 <input class="text-input" id="workbook-title" maxlength="80" value="단어 시험"></label>
+          <label class="field-block">문항 수 <input class="text-input" id="workbook-count" type="number" min="5" max="100" value="50"></label>
+          <label class="field-block">출제 방향 <select class="text-input" id="workbook-direction"><option value="word-to-meaning">영 → 한</option><option value="meaning-to-word">한 → 영</option><option value="mixed">반반</option></select></label>
+          <label class="field-block">뜻 작성 방식 <select class="text-input" id="workbook-meaning"><option value="single">뜻 하나만</option><option value="all-pos">모든 품사</option></select></label>
+        </div>
+        <label class="field-block">보카코드 범위 <input class="text-input" id="workbook-range" placeholder="Lv.01 DAY 3-5, Lv.02 DAY 8" aria-describedby="workbook-range-help"></label>
+        <p class="field-help" id="workbook-range-help">같은 레벨의 DAY는 1, 3-5처럼 쓰고, 다른 레벨은 새 줄 또는 쉼표 뒤에 레벨을 다시 적습니다.</p>
+        <label class="field-block">붙여넣기 단어 <textarea class="paste-area" id="workbook-pasted" placeholder="단어와 뜻을 탭으로 구분해 붙여넣으세요"></textarea></label>
+        <fieldset id="workbook-editor-students">
+          <legend>응시 학생</legend>
+          <button type="button" class="btn btn-ghost" id="workbook-select-all">전원 선택</button>
+          <div id="workbook-roster" class="workbook-roster"></div>
+        </fieldset>
+        <p role="status" id="workbook-editor-status"></p>
+        <div class="workbook-toolbar">
+          <button type="submit" class="btn btn-green" id="workbook-save">시험 등록</button>
+          <button type="button" class="btn btn-ghost" id="workbook-cancel">닫기</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="workbook-history">
+      <h3 id="workbook-history-heading">학생 단어시험 이력</h3>
+      <div id="workbook-chart" class="workbook-chart"></div>
+      <button type="button" class="btn btn-ghost" id="workbook-history-close">닫기</button>
+    </dialog>
+  </section>
+
   <template id="class-card-template">
     <article class="class-card">
       <div class="class-card-head">
@@ -174,7 +251,10 @@
           <div class="card-label">CLASS SLOT</div>
           <h3 class="class-title">기본반</h3>
         </div>
-        <button class="icon-btn remove-class-btn" type="button" aria-label="반 삭제">삭제</button>
+        <div class="card-actions">
+          <button class="btn btn-ghost student-link-btn" type="button" aria-expanded="false">CODE LAB 연동</button>
+          <button class="icon-btn remove-class-btn" type="button" aria-label="반 삭제">삭제</button>
+        </div>
       </div>
 
       <div class="class-form-grid">
@@ -205,6 +285,23 @@
           <span class="stat-chip"><strong class="invalid-count">0</strong> 제외 줄</span>
         </div>
       </div>
+
+      <section class="student-link-panel" hidden>
+        <p class="student-link-status status-panel info" role="status" aria-live="polite"></p>
+        <div class="student-link-controls">
+          <label class="field-block"><span class="field-title">CODE LAB 반</span><select class="text-input student-link-class"></select></label>
+          <button class="btn btn-ghost student-share-day" type="button" aria-pressed="false">DAY 동일</button>
+          <button class="btn btn-ghost student-group-day" type="button">DAY 묶음</button>
+          <button class="btn btn-ghost student-cancel-group" type="button" hidden>묶기 취소</button>
+          <button class="btn btn-ghost student-unlink-btn" type="button">연동 해제</button>
+        </div>
+        <div class="student-shared-days" hidden></div>
+        <div class="student-day-groups" hidden></div>
+        <div class="student-range-rows"></div>
+        <div class="student-archive-actions" hidden>
+          <button class="btn btn-green student-register-btn" type="button">보관함에 저장</button>
+        </div>
+      </section>
 
       <div class="vocabulary-controls">
         <label class="field-block">
@@ -258,6 +355,7 @@
   <script src="./vendor/jspdf.umd.min.js"></script>
   <script src="./firebase-config.js"></script>
   <script src="./vocabulary.js?v=voca-code-1"></script>
-  <script src="./app.js?v=zip-download-1"></script>
+  <script src="./app.js?v=student-ranges-1"></script>
+  <script src="./workbook.js?v=workbook-print-2"></script>
 </body>
 </html>

@@ -416,6 +416,13 @@ async function loadFirebaseServices() {
         onAuthStateChanged: authModule.onAuthStateChanged,
         doc: firestoreModule.doc,
         getDoc: firestoreModule.getDoc,
+        getDocFromServer: firestoreModule.getDocFromServer,
+        getDocsFromServer: firestoreModule.getDocsFromServer,
+        collection: firestoreModule.collection,
+        query: firestoreModule.query,
+        where: firestoreModule.where,
+        runTransaction: firestoreModule.runTransaction,
+        serverTimestamp: firestoreModule.serverTimestamp,
       };
     })().catch((error) => {
       console.error(error);
@@ -1165,6 +1172,7 @@ function sanitizeSavedClasses(classes, fallbackQuizMode = DEFAULT_CLASS_QUIZ_MOD
     rawText: String(classData?.rawText || ""),
     quizMode: normalizeQuizMode(classData?.quizMode, fallbackQuizMode),
     ...(classData?.includePasted === true ? { includePasted: true } : {}),
+    ...(isStudentPlan(classData?.studentPlan) ? { studentPlan: classData.studentPlan } : {}),
     ...(isVocabularyLevel(classData?.vocabularyLevel) ? { vocabularyLevel: classData.vocabularyLevel } : {}),
     ...(isVocabularySelection(classData?.vocabulary) ? { vocabulary: classData.vocabulary } : {}),
     ...(Array.isArray(classData?.additionalVocabulary) && classData.additionalVocabulary.length
@@ -1175,6 +1183,76 @@ function sanitizeSavedClasses(classes, fallbackQuizMode = DEFAULT_CLASS_QUIZ_MOD
 
 function isVocabularyLevel(level) {
   return Number.isInteger(level) && level >= 1 && level <= 6;
+}
+
+function isStudentPlan(plan) {
+  const validDays = (days, limit) => Array.isArray(days) && days.length <= limit &&
+    new Set(days).size === days.length && days.every((day) => Number.isInteger(day) && day > 0 && day <= limit);
+  const validStudents = typeof plan?.classId === "string" && plan.classId.length > 0 &&
+    typeof plan.sameDay === "boolean" && validDays(plan.sharedDays, 60) &&
+    Array.isArray(plan.students) && plan.students.length <= 300 &&
+    new Set(plan.students.map((student) => student?.id)).size === plan.students.length &&
+    plan.students.every((student) => typeof student?.id === "string" && student.id.length > 0 &&
+      typeof student.include === "boolean" && (student.level === 0 || isVocabularyLevel(student.level)) &&
+      validDays(student.days, getVocabularyDayCount(student.level)));
+  if (!validStudents || plan.groups === undefined) return validStudents;
+  if (!Array.isArray(plan.groups) || plan.groups.length > 150) return false;
+  const knownStudents = new Set(plan.students.map((student) => student.id));
+  const groupIds = new Set();
+  const grouped = new Set();
+  for (const group of plan.groups) {
+    if (typeof group?.id !== "string" || !group.id || groupIds.has(group.id) ||
+        !validDays(group.days, 60) || !Array.isArray(group.members) || group.members.length < 2) return false;
+    groupIds.add(group.id);
+    for (const id of group.members) {
+      if (!knownStudents.has(id) || grouped.has(id)) return false;
+      grouped.add(id);
+    }
+  }
+  return true;
+}
+
+function getGroupedStudentDays(plan, student) {
+  if (plan.sameDay) return plan.sharedDays;
+  return plan.groups?.find((group) => group.members.includes(student.id))?.days || student.days;
+}
+
+function buildOutputClassModels(classData, classIndex, linkedRoster, sources) {
+  const { studentPlan, className, quizMode, rawText } = classData;
+  if (!studentPlan) return buildClassModels(classData, classIndex, sources);
+
+  const invalid = (message) => ({
+    className: className.trim(), classIndex, studentConfigurationError: message, parsed: { entries: [] },
+  });
+  if (!linkedRoster) return [invalid("CODE LAB 반과 학생을 다시 연결해 주세요.")];
+  const plans = new Map(studentPlan.students.map((student) => [student.id, student]));
+  const selected = linkedRoster.filter((student) => plans.get(student.id)?.include);
+  if (!selected.length) return [invalid("출제할 학생을 한 명 이상 선택해 주세요.")];
+
+  const filenames = new Set();
+  return selected.flatMap((student) => {
+    const plan = plans.get(student.id);
+    const days = getGroupedStudentDays(studentPlan, plan);
+    const group = studentPlan.groups?.find((item) => item.members.includes(student.id));
+    if (plan.level && (!days.length || days.some((day) => day > getVocabularyDayCount(plan.level)))) {
+      return invalid(`${student.name} 학생의 선택한 레벨에서 출제할 수 있는 DAY를 지정해 주세요.`);
+    }
+    const selections = plan.level ? days.map((day) => ({ level: plan.level, day, limit: true })) : [];
+    const [model] = buildClassModels({
+      className, quizMode, rawText, vocabulary: selections[0],
+      additionalVocabulary: selections.slice(1), includePasted: Boolean(selections.length && rawText.trim()),
+    }, classIndex);
+    if (!model.parsed.entries.length && !model.parsed.vocabularyUnavailable) {
+      return invalid(`${student.name} 학생의 보카코드 범위나 공통 단어를 입력해 주세요.`);
+    }
+    const base = sanitizeFilePart(student.name);
+    let fileName = base;
+    for (let suffix = 2; filenames.has(fileName.toLowerCase()); suffix++) fileName = `${base}_${suffix}`;
+    filenames.add(fileName.toLowerCase());
+    const sharedId = studentPlan.sameDay ? "class" : group?.id;
+    const studentScope = sharedId ? JSON.stringify([sharedId, plan.level, plan.level ? days : []]) : null;
+    return { ...model, student, studentFileName: fileName, studentScope };
+  });
 }
 
 function isVocabularySelection(selection) {
@@ -1362,6 +1440,7 @@ function captureActivePresetClassesFromDom() {
     rawText: card.querySelector(".paste-area").value,
     quizMode: getClassCardQuizMode(card),
     ...getCardVocabularyState(card),
+    ...(card._studentPlan ? { studentPlan: card._studentPlan } : {}),
   }));
 }
 
@@ -1413,6 +1492,7 @@ function normalizeSnapshotImport(snapshot) {
           (item.classId !== undefined && typeof item.classId !== "string") ||
           (item.quizMode !== undefined && !CLASS_QUIZ_MODES.includes(item.quizMode)) ||
           (item.includePasted !== undefined && typeof item.includePasted !== "boolean") ||
+          (item.studentPlan !== undefined && !isStudentPlan(item.studentPlan)) ||
           (item.vocabularyLevel !== undefined && !isVocabularyLevel(item.vocabularyLevel)) ||
           (item.vocabulary !== undefined && !isVocabularySelection(item.vocabulary)) ||
           (item.additionalVocabulary !== undefined && (!Array.isArray(item.additionalVocabulary) ||
@@ -1615,7 +1695,7 @@ function applyLayoutLockToCards() {
     const nameInput = card.querySelector(".class-name-input");
     const removeBtn = card.querySelector(".remove-class-btn");
 
-    nameInput.readOnly = locked;
+    nameInput.readOnly = locked || Boolean(card._studentPlan);
     nameInput.classList.toggle("is-readonly", locked);
     card.classList.toggle("layout-locked", locked);
     removeBtn.disabled = locked;
@@ -1684,10 +1764,15 @@ function addClassCard(initialData = {}) {
 
   const syncPastePane = () => {
     const usesCatalog = Boolean(levelInput.value);
-    const hidePaste = usesCatalog && !includePastedInput.checked;
-    card.querySelector(".include-pasted-label").hidden = !usesCatalog;
+    const linked = Boolean(card._studentPlan);
+    const hidePaste = !linked && usesCatalog && !includePastedInput.checked;
+    card.querySelector(".include-pasted-label").hidden = linked || !usesCatalog;
     card.querySelector(".paste-pane").hidden = hidePaste;
     card.querySelector(".class-editor-grid").classList.toggle("vocabulary-preview", hidePaste);
+    const vocabularyControls = card.querySelector(".vocabulary-controls");
+    if (vocabularyControls) vocabularyControls.hidden = linked;
+    const pasteTitle = card.querySelector(".paste-pane .field-title");
+    if (pasteTitle) pasteTitle.textContent = linked ? "공통 단어 / 뜻 붙여넣기" : "단어 / 뜻 붙여넣기";
   };
 
   const renderDayPicker = () => {
@@ -1767,13 +1852,23 @@ function addClassCard(initialData = {}) {
   });
 
   elements.classList.appendChild(card);
+  if (typeof mountClassStudentRanges === "function") {
+    mountClassStudentRanges(card, initialData.studentPlan, () => {
+      syncPastePane();
+      applyLayoutLockToCards();
+      syncCard();
+    });
+  }
+  syncPastePane();
   updateClassCard(card);
   applyLayoutLockToCards();
 }
 
 function updateClassCard(card) {
   const rawText = card.querySelector(".paste-area").value;
-  const classData = { className: "", rawText, ...getCardVocabularyState(card) };
+  const classData = card._studentPlan
+    ? { className: "", rawText }
+    : { className: "", rawText, ...getCardVocabularyState(card) };
   const { vocabulary, includePasted } = classData;
   const sources = parseClassSources(classData);
   const [{ parsed, needsVocabularyDay }] = buildClassModels(classData, 0, sources);
@@ -1807,7 +1902,9 @@ function updateClassCard(card) {
     return label + renderPreview(range.entries);
   }).join("");
 
-  if (needsVocabularyDay) {
+  if (card._studentPlan) {
+    previewNote.textContent = "여기에 붙여넣은 단어는 출제할 학생 전원에게 적용됩니다.";
+  } else if (needsVocabularyDay) {
     previewNote.textContent = "출제 DAY를 열고 시험에 낼 DAY를 선택해 주세요.";
   } else if (vocabulary) {
     previewNote.textContent = parsed.vocabularyUnavailable
@@ -2101,12 +2198,21 @@ function collectClassCards() {
 }
 
 function collectClassModels() {
-  return collectClassCards().flatMap((card, classIndex) => buildClassModels({
+  return collectClassCards().flatMap((card, classIndex) => buildOutputClassModels({
     className: card.querySelector(".class-name-input").value,
     quizMode: getClassCardQuizMode(card),
     rawText: card.querySelector(".paste-area").value,
     ...getCardVocabularyState(card),
-  }, classIndex, card._classSources));
+    studentPlan: card._studentPlan,
+  }, classIndex, getLinkedClassStudents(card), card._classSources));
+}
+
+function getLinkedClassStudents(card) {
+  const context = card?._studentLinkContext;
+  if (context && context.auth.currentUser?.uid === context.store.uid) {
+    return context.students;
+  }
+  return null;
 }
 
 function getClassCardQuizMode(card) {
@@ -2115,7 +2221,7 @@ function getClassCardQuizMode(card) {
 
 function filterMeaningfulClassModels(classModels) {
   return classModels.filter(
-    (model) => model.className.trim() || model.parsed.entries.length || model.vocabulary || model.needsVocabularyDay
+    (model) => model.className.trim() || model.parsed.entries.length || model.vocabulary || model.needsVocabularyDay || model.studentConfigurationError
   );
 }
 
@@ -2186,12 +2292,18 @@ function validateClassModels(classModels, settings, options = {}) {
 
   meaningfulModels.forEach((model, index) => {
     const classIndex = model.classIndex ?? index;
-    const classLabel = model.className || `${classIndex + 1}번 반`;
+    const classNameLabel = model.className || `${classIndex + 1}번 반`;
+    const classLabel = model.student ? `${classNameLabel} · ${model.student.name}` : classNameLabel;
     const vocabularyLabel = getVocabularySelectionLabel(model.vocabularySelections);
     const label = vocabularyLabel ? `${classLabel} · ${vocabularyLabel}` : classLabel;
     const folderKey = sanitizeFilePart(
       model.className || `class-${index + 1}`
     ).toLocaleLowerCase();
+
+    if (model.studentConfigurationError) {
+      messages.push({ type: "error", text: `${label}: ${model.studentConfigurationError}`, classIndex, field: "students" });
+      return;
+    }
 
     if (!model.className.trim()) {
       messages.push({ type: "error", text: `${label}: 반 이름이 비어 있습니다.`, classIndex, field: "className" });
@@ -2233,7 +2345,7 @@ function validateClassModels(classModels, settings, options = {}) {
     names.set(folderKey, classIndex);
 
     for (const selection of model.vocabularySelections || []) {
-      const rangeKey = `${classIndex}:${getVocabularyLabel(selection)}`;
+      const rangeKey = `${classIndex}:${model.student?.id || ""}:${getVocabularyLabel(selection)}`;
       if (ranges.has(rangeKey)) {
         messages.push({ type: "error", text: `${label}: 같은 레벨과 DAY가 이미 선택되어 있습니다.`, classIndex, field: "vocabulary" });
         return;
@@ -2659,8 +2771,9 @@ async function handleGenerate({ downloadZip = false } = {}) {
 
   const snapshotPayload = buildSnapshotPayload();
   const settings = snapshotPayload.settings;
+  const liveCards = collectClassCards();
   const allClassModels = snapshotPayload.presets[snapshotPayload.activePresetId].classes.flatMap(
-    (item, classIndex) => buildClassModels(item, classIndex)
+    (item, classIndex) => buildOutputClassModels(item, classIndex, getLinkedClassStudents(liveCards[classIndex]))
   );
   const classModels = filterMeaningfulClassModels(allClassModels);
   const printableClassModels = filterPrintableClassModels(classModels);
@@ -2678,7 +2791,7 @@ async function handleGenerate({ downloadZip = false } = {}) {
     showToast(blockingErrors[0].text);
     const firstError = blockingErrors[0];
     const card = collectClassCards()[firstError.classIndex];
-    const selector = { rawText: ".paste-area", vocabulary: ".vocabulary-summary", className: ".class-name-input" }[firstError.field];
+    const selector = { rawText: ".paste-area", vocabulary: ".vocabulary-summary", className: ".class-name-input", students: ".student-link-btn" }[firstError.field];
     const input = selector && card?.querySelector(selector);
     if (firstError.field === "vocabulary" && input) card.querySelector(".vocabulary-picker").open = true;
     (input || elements.questionCountInput).focus();
@@ -2717,17 +2830,19 @@ async function handleGenerate({ downloadZip = false } = {}) {
       let zipSaved = false;
       const zipEntries = [];
       const progressVerb = downloadZip ? "준비됨" : "저장됨";
+      const groupedSessions = new Map();
 
       for (const model of printableClassModels) {
         const safeClassName = sanitizeFilePart(model.className);
         const vocabularyLabel = getVocabularySelectionLabel(model.vocabularySelections);
-        const outputLabel = vocabularyLabel ? `${model.className} · ${vocabularyLabel}` : model.className;
+        const outputLabel = [model.className, model.student?.name, vocabularyLabel].filter(Boolean).join(" · ");
         const questionCount = getEffectiveQuestionCount(model, settings);
-        const sessionBundles = buildSessionBundles(
-          model.parsed.entries,
-          settings.sessionCount,
-          questionCount
-        );
+        const groupKey = model.studentScope && JSON.stringify([model.classIndex, model.studentScope]);
+        let sessionBundles = groupKey && groupedSessions.get(groupKey);
+        if (!sessionBundles) {
+          sessionBundles = buildSessionBundles(model.parsed.entries, settings.sessionCount, questionCount);
+          if (groupKey) groupedSessions.set(groupKey, sessionBundles);
+        }
 
         if (!sessionBundles.fullyUnique) {
           warnings.push(`${outputLabel}: 차수 간 일부 단어 중복이 포함되었습니다.`);
@@ -2745,6 +2860,7 @@ async function handleGenerate({ downloadZip = false } = {}) {
             quizMode: model.quizMode,
             meaningMode: settings.meaningMode,
             vocabularyLabel,
+            studentName: model.student?.name,
             dateLabel,
           });
 
@@ -2752,7 +2868,7 @@ async function handleGenerate({ downloadZip = false } = {}) {
             pages,
             `입시코드학원 ${outputLabel} ${sessionNumber}차 단어시험지`
           );
-          const fileStem = `${safeClassName}_${sessionNumber}차`;
+          const fileStem = `${[safeClassName, model.studentFileName, `${sessionNumber}차`].filter(Boolean).join("_")}`;
           const fileName = `${fileStem}.pdf`;
           if (generationTarget) {
             await writeGeneratedPdfFile(generationTarget, safeClassName, fileName, pdfBuffer);
@@ -2772,6 +2888,7 @@ async function handleGenerate({ downloadZip = false } = {}) {
             quizMode: model.quizMode,
             meaningMode: settings.meaningMode,
             vocabularyLabel,
+            studentName: model.student?.name,
             dateLabel,
           });
 
@@ -3041,6 +3158,7 @@ function buildSheetPages({
   quizMode,
   meaningMode = DEFAULT_SETTINGS.meaningMode,
   vocabularyLabel,
+  studentName,
   dateLabel,
 }) {
   return buildPrintablePages({
@@ -3050,6 +3168,7 @@ function buildSheetPages({
     quizMode,
     meaningMode,
     vocabularyLabel,
+    studentName,
     dateLabel,
     answerKey: false,
   });
@@ -3062,6 +3181,7 @@ function buildAnswerSheetPages({
   quizMode,
   meaningMode = DEFAULT_SETTINGS.meaningMode,
   vocabularyLabel,
+  studentName,
   dateLabel,
 }) {
   return buildPrintablePages({
@@ -3071,6 +3191,7 @@ function buildAnswerSheetPages({
     quizMode,
     meaningMode,
     vocabularyLabel,
+    studentName,
     dateLabel,
     answerKey: true,
   });
@@ -3085,6 +3206,9 @@ function buildPrintablePages({
   vocabularyLabel,
   dateLabel,
   answerKey,
+  studentName,
+  studyList,
+  editionLabel,
 }) {
   const chunks = chunkItems(items, PRINTABLE_ITEMS_PER_PAGE);
   const pageCount = Math.max(1, chunks.length);
@@ -3098,6 +3222,9 @@ function buildPrintablePages({
     vocabularyLabel,
     dateLabel,
     answerKey,
+    studentName,
+    studyList,
+    editionLabel,
     itemStartIndex: index * PRINTABLE_ITEMS_PER_PAGE,
     totalItemCount: items.length,
     pageNumber: index + 1,
@@ -3114,6 +3241,9 @@ function buildPrintablePage({
   vocabularyLabel = "",
   dateLabel,
   answerKey,
+  studentName = "",
+  studyList = false,
+  editionLabel = "",
   itemStartIndex = 0,
   totalItemCount = items.length,
   pageNumber = 1,
@@ -3133,12 +3263,12 @@ function buildPrintablePage({
   const itemRangeLabel = pageCount > 1
     ? `${itemStartIndex + 1}-${itemStartIndex + items.length}/${totalItemCount}문항`
     : `${items.length}문항`;
-  const title = answerKey ? "단어 답지" : "단어 시험지";
+  const title = studyList ? "단어장" : answerKey ? "단어 답지" : "단어 시험지";
   const sideCardMarkup = answerKey
     ? `
         <div class="sheet-key-card">
-          <span>답지</span>
-          <strong>정답 확인용</strong>
+          <span>${studyList ? "학습용" : "답지"}</span>
+          <strong>${studyList ? "시험 범위" : "정답 확인용"}</strong>
         </div>
       `
     : `
@@ -3147,7 +3277,7 @@ function buildPrintablePage({
           <div class="sheet-score-line"></div>
         </div>
       `;
-  const metaCardMarkup = answerKey
+  const metaCardMarkup = answerKey && !studentName
     ? `
         <div class="sheet-info-card">
           <span>형태</span>
@@ -3157,7 +3287,7 @@ function buildPrintablePage({
     : `
         <div class="sheet-info-card">
           <span>이름</span>
-          <div class="sheet-name-line"></div>
+          ${studentName ? `<strong>${escapeHtml(studentName)}</strong>` : '<div class="sheet-name-line"></div>'}
         </div>
       `;
   const page = document.createElement("section");
@@ -3194,8 +3324,8 @@ function buildPrintablePage({
         )}</strong>
       </div>
       <div class="sheet-info-card">
-        <span>문항 수</span>
-        <strong>${escapeHtml(itemRangeLabel)}</strong>
+        <span>${studyList ? "단어 수" : "문항 수"}</span>
+        <strong>${escapeHtml(studyList ? itemRangeLabel.replace("문항", "단어") : itemRangeLabel)}</strong>
       </div>
       ${metaCardMarkup}
     </section>
@@ -3206,11 +3336,11 @@ function buildPrintablePage({
 
     <footer class="sheet-footer">
       <span>입시코드학원</span>
-      <span>${escapeHtml(className)} · ${sessionNumber}차${pageCount > 1 ? ` · ${pageNumber}/${pageCount}쪽` : ""}</span>
+      <span>${escapeHtml(className)} · ${studyList ? "학습용" : `${sessionNumber}차`}${editionLabel ? ` · ${escapeHtml(editionLabel)}` : ""}${pageCount > 1 ? ` · ${pageNumber}/${pageCount}쪽` : ""}</span>
     </footer>
   `;
 
-  page._printOptions = { className, sessionNumber, items, quizMode, meaningMode, vocabularyLabel, dateLabel, answerKey, itemStartIndex, totalItemCount, pageNumber, pageCount };
+  page._printOptions = { className, sessionNumber, items, quizMode, meaningMode, vocabularyLabel, dateLabel, answerKey, studentName, studyList, editionLabel, itemStartIndex, totalItemCount, pageNumber, pageCount };
   return page;
 }
 
@@ -3500,6 +3630,14 @@ function arrayBufferToBase64(buffer, mimeType = "application/octet-stream") {
 }
 
 async function renderPagesToPdfBuffer(pages, documentTitle) {
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+  if (documentTitle) pdf.setProperties({ title: documentTitle });
+  await appendPrintablePages(pdf, pages);
+  return pdf.output("arraybuffer");
+}
+
+async function appendPrintablePages(pdf, pages, startNewPage = false) {
   elements.renderStage.innerHTML = "";
   pages.forEach((page) => {
     elements.renderStage.appendChild(page);
@@ -3510,18 +3648,6 @@ async function renderPagesToPdfBuffer(pages, documentTitle) {
   pages.forEach((page) => elements.renderStage.appendChild(page));
   await waitForLayout();
 
-  const { jsPDF } = window.jspdf;
-  const pdf = new jsPDF({
-    orientation: "portrait",
-    unit: "mm",
-    format: "a4",
-    compress: true,
-  });
-
-  if (documentTitle) {
-    pdf.setProperties({ title: documentTitle });
-  }
-
   for (let index = 0; index < pages.length; index += 1) {
     const canvas = await window.html2canvas(pages[index], {
       scale: 2,
@@ -3531,7 +3657,7 @@ async function renderPagesToPdfBuffer(pages, documentTitle) {
     });
     const imageData = canvas.toDataURL("image/jpeg", 0.96);
 
-    if (index > 0) {
+    if (index > 0 || startNewPage) {
       pdf.addPage("a4", "portrait");
     }
 
@@ -3542,10 +3668,6 @@ async function renderPagesToPdfBuffer(pages, documentTitle) {
     canvas.width = 0;
     canvas.height = 0;
   }
-
-  const buffer = pdf.output("arraybuffer");
-
-  return buffer;
 }
 
 async function writePdfFile(folderHandle, fileName, pdfBuffer) {

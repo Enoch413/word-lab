@@ -11,7 +11,7 @@ test('F08/F09/F12 isolated Windows server: availability, allowed assets and chec
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'word lab 서버 '));
   fs.mkdirSync(path.join(root,'app/vendor'),{recursive:true});
   fs.mkdirSync(path.join(root,'.git'));
-  for(const file of ['index.html','app/index.html','app/app.js','app/styles.css','app/firebase-config.js','app/vocabulary.js','app/vendor/html2canvas.min.js','app/vendor/jspdf.umd.min.js']){
+  for(const file of ['index.html','app/index.html','app/app.js','app/styles.css','app/firebase-config.js','app/vocabulary.js','app/workbook.js','app/vendor/html2canvas.min.js','app/vendor/jspdf.umd.min.js']){
     fs.copyFileSync(path.join(__dirname,'..',file),path.join(root,file));
   }
   fs.writeFileSync(path.join(root,'.git/HEAD'),'synthetic fixture');
@@ -29,7 +29,7 @@ test('F08/F09/F12 isolated Windows server: availability, allowed assets and chec
     for(let i=0;i<60;i++){try{if((await request('/app/index.html')).status===200){ready=true;break}}catch{}await new Promise(resolve=>setTimeout(resolve,30));}
     assert.ok(ready,'server must start in a spaced Korean path');
     await t.test('only public assets are served',async()=>{
-      for(const file of ['/app/index.html','/app/app.js','/app/styles.css','/app/vocabulary.js?v=voca-code-1','/app/vendor/jspdf.umd.min.js']) assert.equal((await request(file)).status,200);
+      for(const file of ['/app/index.html','/app/app.js','/app/styles.css','/app/vocabulary.js?v=voca-code-1','/app/workbook.js?v=workbook-1','/app/vendor/jspdf.umd.min.js']) assert.equal((await request(file)).status,200);
       for(const file of ['/.git/HEAD','/private.json','/app/README.md','/app/%2e%2e/.git/HEAD','/app/..%5c.git%5cHEAD']) assert.ok([403,404].includes((await request(file)).status),file);
     });
     await t.test('HEAD, method restrictions and root identity',async()=>{

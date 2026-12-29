@@ -210,6 +210,205 @@ button{
   border:2px solid rgba(255,255,255,.65);
 }
 
+.page-shell[hidden],
+.workbook[hidden],
+.workbook [hidden]{
+  display:none;
+}
+
+.workbook{
+  position:relative;
+  width:min(1520px, calc(100% - 36px));
+  margin:18px auto 36px;
+  padding:clamp(14px,2.5vw,30px);
+  border:1px solid var(--border);
+  border-radius:24px;
+  background:var(--surface);
+}
+
+.workbook h2,.workbook h3{
+  margin:0;
+}
+
+.workbook fieldset{
+  margin:0;
+  min-inline-size:0;
+  border:0;
+  padding:0;
+}
+
+.workbook-filters,.workbook-toolbar,.workbook-roster{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:end;
+  gap:10px;
+}
+
+.workbook-filters{
+  margin-block:14px;
+}
+
+.workbook-toolbar{
+  margin-block:10px;
+}
+
+.workbook-tabs{
+  display:flex;
+  gap:8px;
+  padding-block:8px;
+  border-bottom:1px solid var(--border);
+}
+
+.workbook-tabs [aria-selected="true"]{
+  background:var(--green);
+  color:#fff;
+}
+
+.workbook-tabs [role="tab"]{
+  min-inline-size:7rem;
+}
+
+.workbook-exam{
+  border-top:1px solid var(--border);
+  padding-block:12px;
+}
+
+.workbook-teacher{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:16px;
+  margin-block:12px;
+  padding:16px;
+}
+
+.workbook-teacher h3{padding-bottom:10px;}
+
+.workbook-student-name{
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:4px 10px;
+}
+
+.workbook-student-name span{
+  color:var(--ink-soft);
+  font-size:.875rem;
+  font-weight:400;
+  overflow-wrap:anywhere;
+}
+
+.workbook-range-row{
+  border-top:1px solid var(--border);
+  padding-block:12px;
+}
+
+.workbook-range-row summary{cursor:pointer;padding-block:8px;}
+.workbook-grade + .workbook-grade{
+  border-top:1px solid var(--border);
+  margin-top:8px;
+  padding-top:8px;
+}
+
+.workbook-exam summary{
+  cursor:pointer;
+  padding:8px 0;
+}
+
+.workbook-exam summary span{
+  margin-inline-start:10px;
+  color:var(--ink-soft);
+  font-size:.88rem;
+}
+
+.workbook-scope{
+  margin:6px 0;
+  overflow-wrap:anywhere;
+}
+
+.workbook-table{
+  overflow-x:auto;
+}
+
+.workbook-table table{
+  width:100%;
+  border-collapse:collapse;
+  text-align:left;
+}
+
+.workbook-table :is(th,td,caption){
+  text-align:left;
+  padding:9px;
+}
+
+.workbook-table tr{
+  border-bottom:1px solid var(--border);
+}
+
+.workbook-grade{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  min-width:15rem;
+}
+
+.workbook-grade input{
+  max-width:4.5rem;
+}
+
+.workbook-grade :is(input,select),.workbook-exam [data-version]{
+  min-height:40px;
+}
+
+.workbook-result[data-status="pass"]{color:#1f6b61;}
+.workbook-result[data-status="retest"]{color:#8c3327;}
+
+.workbook dialog{
+  width:min(760px, calc(100% - 24px));
+  max-height:85vh;
+  padding:22px;
+  border:1px solid var(--border);
+  border-radius:20px;
+  background:var(--surface);
+  color:var(--ink);
+}
+
+.workbook-dialog-heading{
+  margin:0 0 12px;
+  font-size:1.35rem;
+  font-weight:700;
+}
+
+.workbook dialog::backdrop{
+  background:rgba(28,48,47,.4);
+}
+
+.workbook dialog .paste-area{
+  min-height:100px;
+}
+
+.workbook-roster label{
+  padding:8px 4px;
+}
+
+.workbook-chart{
+  margin-block:12px;
+}
+
+.workbook-chart-row{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(132px,1fr));
+  align-items:center;
+  gap:8px;
+  padding-block:9px;
+  border-bottom:1px solid var(--border);
+}
+
+.workbook-chart-row meter{
+  width:100%;
+  height:20px;
+}
+
 .control-card,
 .summary-card,
 .class-section,
@@ -799,6 +998,71 @@ button{
   margin-bottom:18px;
 }
 
+.vocabulary-controls[hidden],
+.student-link-panel[hidden],
+.student-link-panel [hidden]{
+  display:none;
+}
+
+.student-link-panel{
+  margin-bottom:18px;
+}
+
+.student-link-controls,
+.student-archive-actions,
+.student-range-row{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 12px;
+  padding:8px 0;
+}
+
+.student-link-controls,
+.student-archive-actions{
+  align-items:end;
+}
+
+.student-range-row{
+  border-top:1px solid var(--border);
+}
+
+.student-range-row > label:first-child{
+  min-width:8rem;
+}
+
+.student-range-row details{
+  flex:1 1 15rem;
+  min-width:0;
+}
+
+.student-link-panel select,
+.student-link-panel .vocabulary-summary{
+  min-height:44px;
+}
+
+.student-share-day[aria-pressed="true"]{
+  background:var(--green);
+  color:#fff;
+}
+
+.student-day-group{
+  border-top:1px solid var(--border);
+  padding:8px 0;
+}
+
+.student-day-group > header{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+
+.student-range-row [data-group-member]{
+  margin-left:auto;
+}
+
 .vocabulary-controls .field-block{
   display:grid;
   grid-row:span 2;
@@ -961,6 +1225,24 @@ button{
 
 .action-card-sidebar .btn{
   width:100%;
+}
+
+.output-options summary{
+  min-height:44px;
+  padding:10px 6px;
+  cursor:pointer;
+  color:var(--ink-soft);
+}
+
+.output-options[open] > .save-root-box{
+  margin-bottom:8px;
+}
+
+.workbook-file-options summary,
+.workbook-student-files summary,
+#workbook-registration-options summary{
+  cursor:pointer;
+  padding:6px 0;
 }
 
 .action-copy p{

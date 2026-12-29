@@ -161,7 +161,7 @@ test('S03 vendor content matches pinned provenance across checkout line endings;
 
 test('F10 semantic headings and both radio group names remain in the document',()=>{
   const html=fs.readFileSync(path.join(__dirname,'../app/index.html'),'utf8');
-  assert.deepEqual(Array.from(html.matchAll(/<h([1-6])\b/g),match=>Number(match[1])),[1,2,3]);
+  assert.deepEqual(Array.from(html.matchAll(/<h([1-6])\b/g),match=>Number(match[1])),[1,2,2,3,3,3]);
   assert.match(html,/id="preset-toggle"[^>]*role="group"[^>]*aria-label="반 그룹"/);
   assert.match(html,/class-mode-toggle"[^>]*role="group"[^>]*aria-label="출제 방향"/);
 });
