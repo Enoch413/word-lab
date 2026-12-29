@@ -230,6 +230,22 @@ let browser;
   await page.getByText('학생 시험 2건의 범위를 수정했습니다.').waitFor();
   assert.match(await page.getByRole('row').filter({hasText:'묶음 학생 1'}).innerText(), /Lv\.01 DAY 01~04/);
   assert.match(await page.getByRole('row').filter({hasText:'묶음 학생 2'}).innerText(), /Lv\.02 DAY 01~04/);
+  await page.getByRole('button',{name:'시험 삭제',exact:true}).click();
+  await page.locator('#workbook-delete-dialog').waitFor({state:'visible'});
+  const deleteChecks = page.locator('#workbook-delete-list input[type="checkbox"]');
+  assert.equal(await deleteChecks.count(), 3);
+  for (let i = 0; i < 3; i++) {
+    const labelText = await page.locator('.workbook-delete-item').nth(i).innerText();
+    if (!labelText.includes('묶음 학생 1')) await deleteChecks.nth(i).uncheck();
+  }
+  await page.getByRole('button',{name:'선택 시험 삭제',exact:true}).click();
+  await page.getByText('보관함에서 시험 1개를 삭제했습니다.').waitFor();
+  assert.equal(await page.locator('[data-exam]').count(), 2);
+  await page.getByRole('button',{name:'시험 삭제',exact:true}).click();
+  await page.locator('#workbook-delete-dialog').waitFor({state:'visible'});
+  await page.getByRole('button',{name:'선택 시험 삭제',exact:true}).click();
+  await page.getByText('보관함에서 시험 2개를 삭제했습니다.').waitFor();
+  assert.equal(await page.locator('[data-exam]').count(), 0);
   assert.deepEqual(errors,[]);
   console.log('Browser and emulators verified: grading, retests, revisions, history, individual levels, two DAY groups and saving without PDF rendering');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{await browser?.close();server.close()});

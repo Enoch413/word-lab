@@ -324,6 +324,46 @@ button{
   font-size:.84rem;
 }
 
+.workbook-delete-list{
+  display:grid;
+  gap:10px;
+  margin-block:12px;
+}
+
+.workbook-delete-item{
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  padding:12px 14px;
+  border:1px solid var(--border);
+  border-radius:14px;
+  background:rgba(255,255,255,.86);
+  cursor:pointer;
+}
+
+.workbook-delete-item input{
+  margin-top:4px;
+  flex-shrink:0;
+}
+
+.workbook-delete-meta{
+  display:grid;
+  gap:4px;
+  min-width:0;
+}
+
+.workbook-delete-meta span{
+  color:var(--ink-soft);
+  font-size:.86rem;
+  overflow-wrap:anywhere;
+}
+
+.workbook-delete-warning{
+  color:#8c3327;
+  font-size:.84rem;
+  font-weight:700;
+}
+
 .workbook-range-row summary{cursor:pointer;padding-block:8px;}
 .workbook-grade + .workbook-grade{
   border-top:1px solid var(--border);
@@ -1333,6 +1373,11 @@ button{
 
 .btn-green{
   background:#1f6b61;
+  color:#ffffff;
+}
+
+.btn-danger{
+  background:#b83b2e;
   color:#ffffff;
 }
 

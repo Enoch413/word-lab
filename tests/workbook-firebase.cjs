@@ -104,7 +104,12 @@ async function run() {
   assert.equal((await teacher.store.getVersion(split, 2)).scope, 'Lv.01 DAY 2');
   assert.equal((await teacher.store.getVersion(split, 3)).scope, 'Lv.01 DAY 3');
   await teacher.store.saveGrade(split, student, { score: 5, status: 'pass', manual: true }, 'first', null);
-  console.log('Workbook emulator passed teacher and assistant permissions, grading, retests, scope corrections and permanent history');
+  await assert.rejects(assistant.store.deleteExam(split), denied);
+  await assert.rejects(teacherOther.store.deleteExam(split), denied);
+  await teacher.store.deleteExam(split);
+  assert.equal((await teacher.store.day(date, classId, [])).exams.length, 0);
+  assert.equal((await teacher.store.history(student.id, [{ id: classId }])).length, 0);
+  console.log('Workbook emulator passed teacher and assistant permissions, grading, retests, scope corrections, deletion and permanent history');
 }
 
 const timer = setTimeout(() => process.exit(2), 60000);
