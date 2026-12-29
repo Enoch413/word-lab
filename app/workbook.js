@@ -72,6 +72,7 @@ const CODE_LAB_CLASS_NAMES = new Map([
   ["class-m1-a", "중1A"], ["class-m1-b", "중1B"], ["class-m2-a", "중2A"], ["class-m2-b", "중2B"],
   ["class-m3-a", "중3A"], ["class-m3-b", "중3B"], ["class-1-gangseo-a", "1강서A"], ["class-1-gangseo-b", "1강서B"],
   ["class-2-gangseo-a", "2강서A"], ["class-2-gangseo-b", "2강서B"], ["class-3-gangseo", "3강서"],
+  ["class-3-gangseo-a", "3강서A"], ["class-3-gangseo-b", "3강서B"],
   ["class-1-seonbu", "1선부"], ["class-2-seonbu", "2선부"], ["class-3-seonbu", "3선부"],
   ["class-1-danwon", "1단원"], ["class-2-danwon", "2단원"], ["class-3-danwon", "3단원"],
   ["class-grammar-only", "초중등"],
@@ -800,6 +801,18 @@ function initializeWorkbook() {
   const expandedClasses = new Set();
   let busy = false;
   let activeTab = 0;
+  let archiveOnly = false;
+  const applyArchiveOnlyMode = (locked) => {
+    archiveOnly = Boolean(locked);
+    const closeBtn = get("close");
+    const openBtn = get("open");
+    if (closeBtn) closeBtn.hidden = archiveOnly;
+    if (openBtn) openBtn.hidden = archiveOnly;
+    if (archiveOnly) {
+      panel.hidden = false;
+      generator.hidden = true;
+    }
+  };
   const e = escapeHtml;
   const button = (action, text, attr = "") =>
     `<button type="button" class="btn btn-ghost" data-action="${action}" ${attr}>${text}</button>`;
@@ -1010,10 +1023,12 @@ function initializeWorkbook() {
       }
       currentUid = user.uid;
       store = createWorkbookStore(api, user, profile);
+      applyArchiveOnlyMode(!store.canPublish);
       authListener?.();
       authListener = api.onAuthStateChanged(api.auth, (session) => {
         if (session?.uid === currentUid) return;
         reset();
+        applyArchiveOnlyMode(false);
         get("login").hidden = false;
         publishStatus("CODE LAB 계정이 바뀌었습니다. 보관함을 다시 열어 주세요.");
       });
@@ -1027,11 +1042,12 @@ function initializeWorkbook() {
   };
 
   get("open").onclick = () => {
-    if (state.isGenerating || busy) return;
+    if (state.isGenerating || busy || archiveOnly) return;
     if (panel.hidden) void opening();
     else get("close").click();
   };
   get("close").onclick = () => {
+    if (archiveOnly) return;
     reset();
     authListener?.();
     authListener = null;
@@ -1518,6 +1534,31 @@ function initializeWorkbook() {
 
     }
   };
+
+  const params = new URLSearchParams(window.location.search || "");
+  if (params.get("mode") === "archive") {
+    applyArchiveOnlyMode(true);
+    void opening();
+  } else if (typeof loadFirebaseServices === "function") {
+    void (async () => {
+      try {
+        const api = await loadFirebaseServices();
+        if (!api?.auth || !api.getDocFromServer) return;
+        const user = api.auth.currentUser || await waitForAuthUser((next, error) => api.onAuthStateChanged(api.auth, next, error));
+        if (!user || !panel.hidden) return;
+        const profile = (await api.getDocFromServer(api.doc(api.db, "users", user.uid))).data();
+        const isAssistantOnly = profile && profile.role !== "admin"
+          && ["all", "assigned"].includes(profile.wordLabAccess)
+          && !profile.loginDisabled && !profile.passwordResetRequired;
+        if (isAssistantOnly) {
+          applyArchiveOnlyMode(true);
+          void opening();
+        }
+      } catch {
+        // Ignore offline/unauthenticated startup check; regular generator remains usable.
+      }
+    })();
+  }
 }
 
 document.addEventListener("DOMContentLoaded", initializeWorkbook);
