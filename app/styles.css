@@ -248,6 +248,13 @@ button{
   margin-block:14px;
 }
 
+.workbook-filters .text-input,
+.workbook-filters > .btn{
+  height:52px;
+  min-height:52px;
+  border-radius:18px;
+}
+
 .workbook-toolbar{
   margin-block:10px;
 }
@@ -300,6 +307,21 @@ button{
 .workbook-range-row{
   border-top:1px solid var(--border);
   padding-block:12px;
+}
+
+.workbook-range-head{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+  margin-bottom:8px;
+}
+
+.workbook-range-split{
+  flex-shrink:0;
+  min-height:36px;
+  padding:6px 12px;
+  font-size:.84rem;
 }
 
 .workbook-range-row summary{cursor:pointer;padding-block:8px;}

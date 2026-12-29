@@ -10,13 +10,55 @@ function activeWorkbookRevision(exam, studentId) {
   return Number(exam.studentVersions?.[studentId] || exam.baseVersionId || exam.revision);
 }
 
+function formatCompactDays(days) {
+  const unique = Array.from(new Set(days.map(Number).filter((day) => Number.isInteger(day) && day > 0))).sort((a, b) => a - b);
+  const ranges = [];
+  for (let index = 0; index < unique.length; index++) {
+    const start = unique[index];
+    let end = start;
+    while (unique[index + 1] === end + 1) {
+      end = unique[++index];
+    }
+    const pad = (day) => String(day).padStart(2, "0");
+    ranges.push(start === end ? pad(start) : `${pad(start)}~${pad(end)}`);
+  }
+  return ranges.join(", ");
+}
+
+function formatCompactVocabularyRange(selections) {
+  if (!selections?.length) return "";
+  const byLevel = new Map();
+  for (const item of selections) {
+    if (!item?.level || !item?.day) continue;
+    if (!byLevel.has(item.level)) byLevel.set(item.level, []);
+    byLevel.get(item.level).push(item.day);
+  }
+  return Array.from(byLevel.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([level, days]) => `Lv.${String(level).padStart(2, "0")} DAY ${formatCompactDays(days)}`)
+    .join(", ");
+}
+
+function compactWorkbookScopeLabel(label) {
+  const text = String(label || "").trim();
+  if (!text) return "";
+  return text.split(" · ").map((segment) => {
+    try {
+      const days = parseWorkbookDays(segment);
+      return days.length ? formatCompactVocabularyRange(days) : segment;
+    } catch {
+      return segment;
+    }
+  }).join(" · ");
+}
+
 function workbookScopeLabel(scope, rawText) {
-  return [scope ? getVocabularySelectionLabel(parseWorkbookDays(scope)) : "", rawText.trim() ? "붙여넣기 단어" : ""].filter(Boolean).join(" · ").slice(0, 180);
+  return [scope ? formatCompactVocabularyRange(parseWorkbookDays(scope)) : "", rawText.trim() ? "붙여넣기 단어" : ""].filter(Boolean).join(" · ").slice(0, 180);
 }
 
 function workbookStudentScope(exam, studentId) {
   const revision = activeWorkbookRevision(exam, studentId);
-  return exam.scopeLabels?.[String(revision)] || exam.scopeLabel || "";
+  return compactWorkbookScopeLabel(exam.scopeLabels?.[String(revision)] || exam.scopeLabel || "");
 }
 
 function workbookDayButtons(days, maxDay, displayedMax = maxDay) {
@@ -312,7 +354,7 @@ function groupStudentExams(classData, roster, settings, date) {
     const questionCount = getEffectiveQuestionCount(model, settings);
     if (questionCount < 5) throw new Error(`${model.student.name} 학생의 출제 단어가 5개 미만입니다. 범위를 늘려 주세요.`);
     const days = model.vocabularySelections.slice().sort((a, b) => a.level - b.level || a.day - b.day);
-    const scope = getVocabularySelectionLabel(days);
+    const scope = formatCompactVocabularyRange(days);
     const key = JSON.stringify([scope, questionCount]);
     if (!groups.has(key)) {
       groups.set(key, {
@@ -365,7 +407,7 @@ function mountClassStudentRanges(card, savedPlan, onChange) {
   }
 
   function selectedLabel(days) {
-    return days.length ? days.map((day) => String(day).padStart(2, "0")).join(", ") : "DAY 선택";
+    return days.length ? formatCompactDays(days) : "DAY 선택";
   }
 
   function refreshDayButtons(container, days, maxDay, displayedMax = maxDay) {
@@ -848,11 +890,10 @@ function initializeWorkbook() {
     return [...teachers.values()].sort((a, b) => a.name.localeCompare(b.name, "ko"));
   };
   const studentName = (exam, student) => `<div class="workbook-student-name">${e(student.name)}<span>${e(workbookStudentScope(exam, student.id) || "저장된 범위 확인")}</span></div>`;
-  const renderPrintExam = (exam, showTitle) => `
-    ${showTitle ? `<h4>${e(exam.title)} · ${exam.questionCount}문항</h4>` : ""}
-    <div class="workbook-table" data-exam="${e(exam.id)}"><table>
+  const renderPrintGroup = (group) => `
+    <div class="workbook-table"><table>
       <thead><tr><th scope="col">학생 · 시험 범위</th><th scope="col">1차 출력 상태</th><th scope="col">학생별 자료</th></tr></thead>
-      <tbody>${exam.students.map((student) => {
+      ${group.exams.map((exam) => `<tbody data-exam="${e(exam.id)}">${exam.students.map((student) => {
         const record = recordFor(exam, student);
         const next = nextWorkbookRetest(record);
         const retests = WORKBOOK_ATTEMPTS.slice(1).filter((attempt) => next === attempt || (record?.[attempt] && workbookAttemptOpen(record, attempt)));
@@ -869,7 +910,6 @@ function initializeWorkbook() {
               ${button("print-one", "1차 인쇄", 'data-round="first"')}
               ${button("download-one", "1차 PDF", 'data-round="first"')}
               ${button("key-one", "1차 답지 PDF", 'data-round="first"')}
-              ${button("study", "단어장 PDF")}
             </div>
             ${retests.map((attempt) => `<div class="workbook-toolbar">
               ${button("print-one", `${attemptNumber(attempt)}차 인쇄`, `data-round="${attempt}"`)}
@@ -878,7 +918,7 @@ function initializeWorkbook() {
             </div>`).join("")}
           </details></td>
         </tr>`;
-      }).join("")}</tbody>
+      }).join("")}</tbody>`).join("")}
     </table></div>`;
   const renderGradeExam = (exam) => `
     <div class="workbook-table"><table>
@@ -910,10 +950,10 @@ function initializeWorkbook() {
       ${Array.from(teacher.classes.values(), (group) => `<details class="workbook-exam" data-print-class="${e(group.key)}" ${expandedClasses.has(group.key) ? "open" : ""}>
         <summary><strong>${e(group.name)}</strong> <span>${new Set(group.exams.flatMap((exam) => exam.students.map((student) => student.id))).size}명</span></summary>
         ${store.canPublish ? `<div class="workbook-toolbar">${button("revise-class", "범위 수정")}</div>` : ""}
-        ${group.exams.map((exam) => renderPrintExam(exam, group.exams.length > 1)).join("")}
+        ${renderPrintGroup(group)}
       </details>`).join("")}
     </section>`).join("") : visibleExams().map((exam) => `<details class="workbook-exam" data-exam="${e(exam.id)}" open>
-      <summary><strong>${e(exam.className)} · ${e(exam.title)}</strong><span>${exam.students.length}명 · ${exam.questionCount}문항</span></summary>
+      <summary><strong>${e(exam.className)} · ${e(compactWorkbookScopeLabel(exam.title))}</strong><span>${exam.students.length}명 · ${exam.questionCount}문항</span></summary>
       ${renderGradeExam(exam)}
     </details>`).join("")) || "<p>이 날짜에 등록된 시험이 없습니다.</p>";
     if (focusClassKey) [...list.querySelectorAll("[data-print-class]")].find((item) => item.dataset.printClass === focusClassKey)?.querySelector("summary").focus();
@@ -1040,7 +1080,7 @@ function initializeWorkbook() {
     if (!get("draft").value) return;
     const item = drafts[Number(get("draft").value)];
     const selected = item.vocabulary ? [item.vocabulary, ...(item.additionalVocabulary || [])] : [];
-    get("range").value = getVocabularySelectionLabel(selected);
+    get("range").value = formatCompactVocabularyRange(selected);
     get("pasted").value = !selected.length || item.includePasted ? item.rawText : "";
     get("direction").value = item.quizMode;
     get("meaning").value = getSettings().meaningMode;
@@ -1073,15 +1113,88 @@ function initializeWorkbook() {
     }, "시험 범위를 저장하는 중", editorStatus);
   };
 
-  function renderRangeDays(node, row) {
-    const level = Number(row.level);
+  function rangeGroupMaxDay(group) {
+    if (group.level === "keep") {
+      return Math.min(60, ...group.members.map((member) => getVocabularyDayCount(Number(member.originalLevel))));
+    }
+    const level = Number(group.level);
+    return level ? getVocabularyDayCount(level) : 0;
+  }
+
+  function renderRangeDays(node, group) {
+    const maxDay = rangeGroupMaxDay(group);
     const picker = node.querySelector("details");
-    picker.hidden = !level;
-    picker.querySelector("summary").textContent = row.days.length
-      ? `출제 DAY · ${row.days.map((day) => String(day).padStart(2, "0")).join(", ")}`
+    picker.hidden = !maxDay;
+    picker.querySelector("summary").textContent = group.days.length
+      ? `출제 DAY · ${formatCompactDays(group.days)}`
       : "출제 DAY 선택";
     const days = picker.querySelector(".vocabulary-days");
-    if (picker.open && level) days.innerHTML = workbookDayButtons(row.days, getVocabularyDayCount(level));
+    if (picker.open && maxDay) {
+      days.innerHTML = workbookDayButtons(group.days, maxDay, Math.max(maxDay, ...group.days));
+    }
+  }
+
+  function renderRangeEditorRows() {
+    const container = get("range-students");
+    container.innerHTML = rangeRows.map((group, index) => {
+      const names = group.members.map((member) => member.student.name).join(", ");
+      const countText = group.members.length > 1 ? ` (${group.members.length}명)` : "";
+      const summaryScope = group.members.length === 1
+        ? workbookStudentScope(group.members[0].exam, group.members[0].student.id) || "저장된 범위 확인"
+        : group.mixedLevels
+          ? `${group.days.length ? `공통 DAY ${formatCompactDays(group.days)} · ` : ""}${group.members.map((member) => `${member.student.name} Lv.${String(member.originalLevel).padStart(2, "0")}`).join(", ")}`
+          : workbookStudentScope(group.members[0].exam, group.members[0].student.id) || "저장된 범위 확인";
+      const labelSubject = group.members.length === 1 ? group.members[0].student.name : `${names} 묶음`;
+      const keepLevelsLabel = group.mixedLevels
+        ? `학생별 레벨 유지 (${Array.from(new Set(group.members.map((member) => `Lv.${String(member.originalLevel).padStart(2, "0")}`))).sort().join(", ")})`
+        : "";
+      return `
+      <div class="workbook-range-row" data-range-student="${index}">
+        <div class="workbook-range-head">
+          <div class="workbook-student-name">${e(names)}${e(countText)}<span>${e(summaryScope)}</span></div>
+          ${group.members.length > 1 ? `<button type="button" class="btn btn-ghost workbook-range-split" data-range-split="${index}">개별 수정</button>` : ""}
+        </div>
+        <label class="field-block">보카코드 레벨 <select class="text-input" aria-label="${e(labelSubject)} 보카코드 레벨">
+          ${group.mixedLevels ? `<option value="keep" ${group.level === "keep" ? "selected" : ""}>${e(keepLevelsLabel)}</option>` : ""}
+          ${group.hasExisting ? `<option value="existing" ${group.level === "existing" ? "selected" : ""}>기존 복합 범위 유지</option>` : ""}
+          <option value="0" ${group.level === "0" ? "selected" : ""}>보카코드 없이 출제</option>
+          ${Array.from({ length: 6 }, (_, i) => `<option value="${i + 1}" ${group.level === String(i + 1) ? "selected" : ""}>보카코드II Lv.0${i + 1}</option>`).join("")}
+        </select></label>
+        <details><summary>출제 DAY 선택</summary><div class="vocabulary-days"></div></details>
+      </div>`;
+    }).join("");
+    for (const node of container.children) renderRangeDays(node, rangeRows[Number(node.dataset.rangeStudent)]);
+  }
+
+  function buildRangeGroups(memberRows) {
+    const groups = new Map();
+    for (const member of memberRows) {
+      let key;
+      if (member.originalLevel === "existing") {
+        const sortedScope = parseWorkbookDays(member.version.scope)
+          .map(({ level, day }) => `${level}:${day}`).sort().join(",");
+        key = JSON.stringify(["existing", sortedScope, member.version.rawText.trim()]);
+      } else if (member.originalLevel === "0") {
+        key = JSON.stringify(["none", member.version.rawText.trim()]);
+      } else {
+        key = JSON.stringify(["days", member.originalDays.join(","), member.version.rawText.trim()]);
+      }
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(member);
+    }
+    return Array.from(groups.values()).map((members) => {
+      const levels = new Set(members.map((member) => member.originalLevel));
+      const mixedLevels = levels.size > 1;
+      const hasExisting = members[0].originalLevel === "existing";
+      return {
+        members,
+        mixedLevels,
+        hasExisting,
+        level: mixedLevels ? "keep" : members[0].originalLevel,
+        days: [...members[0].originalDays],
+        changed: false,
+      };
+    });
   }
 
   async function editClass(group) {
@@ -1093,41 +1206,30 @@ function initializeWorkbook() {
       const version = await versions.get(key);
       const selected = parseWorkbookDays(version.scope);
       const levels = new Set(selected.map((item) => item.level));
-      return {
-        exam, student, version, level: levels.size > 1 ? "existing" : String(selected[0]?.level || 0),
-        days: levels.size === 1 ? selected.map((item) => item.day).sort((a, b) => a - b) : [],
-        changed: false,
-      };
+      const originalLevel = levels.size > 1 ? "existing" : String(selected[0]?.level || 0);
+      const originalDays = levels.size === 1 ? selected.map((item) => item.day).sort((a, b) => a - b) : [];
+      return { exam, student, version, originalLevel, originalDays };
     })));
     assertSession();
-    rangeRows = rows.sort((a, b) => a.student.name.localeCompare(b.student.name, "ko"));
+    rows.sort((a, b) => a.student.name.localeCompare(b.student.name, "ko"));
+    rangeRows = buildRangeGroups(rows);
     rangeForm.reset();
     get("range-class").textContent = `${group.name} · ${date.value}`;
     get("range-status").textContent = "";
     get("range-common-label").hidden = true;
-    get("range-students").innerHTML = rangeRows.map((row, index) => `
-      <div class="workbook-range-row" data-range-student="${index}">
-        ${studentName(row.exam, row.student)}
-        ${group.exams.length > 1 ? `<span class="field-help">${e(row.exam.title)} · ${row.exam.questionCount}문항</span>` : ""}
-        <label class="field-block">보카코드 레벨 <select class="text-input" aria-label="${e(row.student.name)} 보카코드 레벨">
-          ${row.level === "existing" ? '<option value="existing" selected>기존 복합 범위 유지</option>' : ""}
-          <option value="0" ${row.level === "0" ? "selected" : ""}>보카코드 없이 출제</option>
-          ${Array.from({ length: 6 }, (_, index) => `<option value="${index + 1}" ${row.level === String(index + 1) ? "selected" : ""}>보카코드II Lv.0${index + 1}</option>`).join("")}
-        </select></label>
-        <details><summary>출제 DAY 선택</summary><div class="vocabulary-days"></div></details>
-      </div>`).join("");
-    for (const node of get("range-students").children) renderRangeDays(node, rangeRows[Number(node.dataset.rangeStudent)]);
+    renderRangeEditorRows();
     rangeEditor.showModal();
   }
 
   get("range-common").onchange = () => { get("range-common-label").hidden = !get("range-common").checked; };
   get("range-students").onchange = (event) => {
     const node = event.target.closest("[data-range-student]");
-    const row = rangeRows[Number(node.dataset.rangeStudent)];
-    row.level = event.target.value;
-    row.changed = true;
-    row.days = row.days.filter((day) => day <= getVocabularyDayCount(Number(row.level)));
-    renderRangeDays(node, row);
+    const group = rangeRows[Number(node.dataset.rangeStudent)];
+    group.level = event.target.value;
+    group.changed = true;
+    const maxDay = rangeGroupMaxDay(group);
+    group.days = maxDay ? group.days.filter((day) => day <= maxDay) : [];
+    renderRangeDays(node, group);
   };
   get("range-students").addEventListener("toggle", (event) => {
     if (!event.target.open) return;
@@ -1135,14 +1237,38 @@ function initializeWorkbook() {
     renderRangeDays(node, rangeRows[Number(node.dataset.rangeStudent)]);
   }, true);
   get("range-students").onclick = (event) => {
+    const splitButton = event.target.closest("[data-range-split]");
+    if (splitButton && !busy) {
+      const index = Number(splitButton.dataset.rangeSplit);
+      const group = rangeRows[index];
+      const expanded = group.members.map((member) => {
+        const level = group.level === "keep" ? member.originalLevel : group.level;
+        const maxDay = Number(level) ? getVocabularyDayCount(Number(level)) : 0;
+        const days = group.changed
+          ? (maxDay ? group.days.filter((day) => day <= maxDay) : [])
+          : [...member.originalDays];
+        return {
+          members: [member],
+          mixedLevels: false,
+          hasExisting: member.originalLevel === "existing",
+          level,
+          days,
+          changed: group.changed,
+        };
+      });
+      rangeRows.splice(index, 1, ...expanded);
+      renderRangeEditorRows();
+      get("range-students").querySelector(`[data-range-student="${index}"] select`)?.focus();
+      return;
+    }
     const button = event.target.closest("[data-student-day]");
     if (!button || busy) return;
     const node = button.closest("[data-range-student]");
-    const row = rangeRows[Number(node.dataset.rangeStudent)];
+    const group = rangeRows[Number(node.dataset.rangeStudent)];
     const day = Number(button.dataset.studentDay);
-    row.days = row.days.includes(day) ? row.days.filter((selected) => selected !== day) : [...row.days, day].sort((a, b) => a - b);
-    row.changed = true;
-    renderRangeDays(node, row);
+    group.days = group.days.includes(day) ? group.days.filter((selected) => selected !== day) : [...group.days, day].sort((a, b) => a - b);
+    group.changed = true;
+    renderRangeDays(node, group);
     node.querySelector(`[data-student-day="${day}"]`).focus();
   };
 
@@ -1155,28 +1281,33 @@ function initializeWorkbook() {
       assertSession();
       const commonText = get("range-common").checked ? get("range-pasted").value : null;
       const batches = new Map();
-      for (const row of rangeRows) {
-        const { student, exam, version } = row;
-        const level = Number(row.level);
-        const rawText = commonText ?? version.rawText;
-        let scope = version.scope;
-        if (row.changed && row.level !== "existing") {
-          if (level && !row.days.length) throw new Error(`${student.name} 학생의 출제 DAY를 선택해 주세요.`);
-          scope = level ? getVocabularySelectionLabel(row.days.map((day) => ({ level, day }))) : "";
-        }
-        const sortedScope = (value) => parseWorkbookDays(value).map(({ level, day }) => level * 100 + day).sort((a, b) => a - b).join(",");
-        if (sortedScope(scope) === sortedScope(version.scope) && rawText.trim() === version.rawText.trim()) continue;
-        const key = JSON.stringify([scope, rawText]);
-        if (!batches.has(exam.id)) batches.set(exam.id, { exam, revisions: new Map() });
-        const { revisions } = batches.get(exam.id);
-        if (!revisions.has(key)) {
-          try {
-            revisions.set(key, { studentIds: [], version: buildWorkbookVersion(scope, rawText, exam) });
-          } catch (error) {
-            throw new Error(`${student.name} · ${error.message}`);
+      const sortedScope = (value) => parseWorkbookDays(value).map(({ level, day }) => level * 100 + day).sort((a, b) => a - b).join(",");
+      for (const group of rangeRows) {
+        for (const member of group.members) {
+          const { student, exam, version } = member;
+          const effectiveLevel = group.level === "keep" ? Number(member.originalLevel) : Number(group.level);
+          const rawText = commonText ?? version.rawText;
+          let scope = version.scope;
+          if (group.changed && group.level !== "existing") {
+            if (effectiveLevel && !group.days.length) throw new Error(`${student.name} 학생의 출제 DAY를 선택해 주세요.`);
+            if (effectiveLevel && group.days.some((day) => day > getVocabularyDayCount(effectiveLevel))) {
+              throw new Error(`${student.name} 학생의 보카코드 레벨에서 선택할 수 없는 DAY가 포함되어 있습니다.`);
+            }
+            scope = effectiveLevel ? formatCompactVocabularyRange(group.days.map((day) => ({ level: effectiveLevel, day }))) : "";
           }
+          if (sortedScope(scope) === sortedScope(version.scope) && rawText.trim() === version.rawText.trim()) continue;
+          const key = JSON.stringify([scope, rawText]);
+          if (!batches.has(exam.id)) batches.set(exam.id, { exam, revisions: new Map() });
+          const { revisions } = batches.get(exam.id);
+          if (!revisions.has(key)) {
+            try {
+              revisions.set(key, { studentIds: [], version: buildWorkbookVersion(scope, rawText, exam) });
+            } catch (error) {
+              throw new Error(`${student.name} · ${error.message}`);
+            }
+          }
+          revisions.get(key).studentIds.push(student.id);
         }
-        revisions.get(key).studentIds.push(student.id);
       }
       if (!batches.size) {
         get("range-status").textContent = "변경된 범위가 없습니다.";
@@ -1369,7 +1500,7 @@ function initializeWorkbook() {
           const notes = [grade.manual ? "수동 판정" : "", workbookAttemptOpen(record, key) ? "" : "앞 차수 변경으로 비활성"]
             .filter(Boolean).join(" · ");
           return `<div class="workbook-chart-row">
-            <span>${e(record.date)} · ${e(record.title)} · 버전 ${record.revision} · ${attemptNumber(key)}차</span>
+            <span>${e(record.date)} · ${e(compactWorkbookScopeLabel(record.title))} · 버전 ${record.revision} · ${attemptNumber(key)}차</span>
             ${percent === null ? "" : `<meter min="0" max="100" value="${percent}" aria-label="점수 ${percent}%"></meter>`}
             <strong>${percent === null ? "점수 미입력" : `${grade.score}/${record.maxScore} (${percent}%)`} · ${gradeLabel(grade)}${notes ? ` · ${notes}` : ""}</strong>
           </div>`;
@@ -1379,12 +1510,11 @@ function initializeWorkbook() {
       }, "학생 이력을 불러오는 중");
     } else {
       const attempt = trigger.dataset.round || "first";
-      const study = action === "study";
       const key = action === "key-one";
       const revision = activeWorkbookRevision(exam, student.id);
-      const material = study ? "단어장" : `${attemptNumber(attempt)}차 ${key ? "답지" : "시험지"}`;
-      const title = [exam.date, exam.className, exam.title, `v${revision}`, student.name, material].join("_");
-      startOutput([job(exam, revision, attempt, [student], { study, key })], title, action === "print-one");
+      const material = `${attemptNumber(attempt)}차 ${key ? "답지" : "시험지"}`;
+      const title = [exam.date, exam.className, compactWorkbookScopeLabel(exam.title), `v${revision}`, student.name, material].join("_");
+      startOutput([job(exam, revision, attempt, [student], { key })], title, action === "print-one");
 
     }
   };

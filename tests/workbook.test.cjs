@@ -77,3 +77,15 @@ test('five CODE LAB students can share two different DAY groups at their own lev
   run('classData.studentPlan.students[1].level=6;classData.studentPlan.sharedDays=[31]');
   assert.match(run('buildOutputClassModels(classData,0,students)[1].studentConfigurationError'), /학생 2/);
 });
+
+test('compact workbook scope formatting collapses consecutive days per level and round-trips through parser', () => {
+  const run = workbook();
+  assert.equal(run(`formatCompactVocabularyRange([{level:1,day:1},{level:1,day:2},{level:1,day:3},{level:1,day:4}])`), 'Lv.01 DAY 01~04');
+  assert.equal(run(`formatCompactVocabularyRange([{level:1,day:1},{level:1,day:2},{level:1,day:3},{level:1,day:5}])`), 'Lv.01 DAY 01~03, 05');
+  assert.equal(run(`formatCompactVocabularyRange([{level:1,day:1},{level:1,day:2},{level:2,day:5},{level:2,day:6}])`), 'Lv.01 DAY 01~02, Lv.02 DAY 05~06');
+  assert.equal(run(`compactWorkbookScopeLabel('Lv.01 DAY 01, Lv.01 DAY 02, Lv.01 DAY 03, Lv.01 DAY 04 · 붙여넣기 단어')`), 'Lv.01 DAY 01~04 · 붙여넣기 단어');
+  assert.deepEqual(
+    JSON.parse(run(`JSON.stringify(parseWorkbookDays('Lv.01 DAY 01~03, 05, Lv.02 DAY 04~05').map(({level,day})=>[level,day]))`)),
+    [[1,1],[1,2],[1,3],[1,5],[2,4],[2,5]]
+  );
+});
