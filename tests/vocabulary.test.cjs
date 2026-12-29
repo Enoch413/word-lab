@@ -116,6 +116,35 @@ test('one class combines selected days and randomly samples one shared quiz/key 
   assert.equal(run("calls.snapshots[0].presets['mon-wed'].classes[0].additionalVocabulary.length"), 2);
 });
 
+test('pasted textbook words and one catalog DAY can share a 50-question exam and backup', async () => {
+  const { run } = withCatalog(generationApp());
+  run(`
+    getSettings=()=>({questionCount:50,sessionCount:1,meaningMode:'single'});
+    const item=state.presets['mon-wed'].classes[0];
+    item.vocabulary={level:1,day:3,limit:false};
+    const [overlap]=parseClassVocabulary('',item.vocabulary).entries;
+    item.rawText=[overlap.word.toUpperCase()+'\\t교과서 뜻',
+      ...Array.from({length:40},(_,index)=>'textbook-'+index+'\\t교과서 단어')].join('\\n');
+    item.includePasted=true;
+    globalThis.pool=buildClassModels(item,0)[0].parsed;
+    globalThis.sheets=[];
+    buildSheetPages=options=>{sheets.push(options);return []};
+    buildAnswerSheetPages=options=>{sheets.push(options);return []};
+  `);
+  assert.equal(run('pool.entries.length'), 60);
+  assert.equal(run('pool.mergedCount'), 1);
+  assert.equal(run("pool.entries[0].meaning"), run("overlap.meaning+' / 교과서 뜻'"));
+  await run('handleGenerate()');
+  const [quiz, key] = run('sheets');
+  assert.equal(quiz.items.length, 50);
+  assert.equal(quiz.items, key.items);
+  assert.ok(quiz.items.some(item => item.id.startsWith('voca-')));
+  assert.ok(quiz.items.some(item => item.word.startsWith('textbook-')));
+  assert.equal(run("normalizeSnapshotImport(calls.snapshots[0]).presets['mon-wed'].classes[0].includePasted"), true);
+  run('delete item.includePasted;');
+  assert.equal(run('buildClassModels(item,0)[0].parsed.entries.length'), 20);
+});
+
 test('duplicate DAYs block writes, but the same DAY may be used by two distinct classes', async () => {
   const { run } = withCatalog(generationApp());
   run(`

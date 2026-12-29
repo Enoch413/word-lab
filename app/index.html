@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Lexend:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=mixed-direction-1">
+  <link rel="stylesheet" href="./styles.css?v=zip-download-1">
 </head>
 <body>
   <div id="header">
@@ -61,7 +61,8 @@
         </section>
 
         <section class="action-card action-card-sidebar">
-          <button class="btn btn-green btn-xl" type="button" id="generate-btn">PDF 생성 시작</button>
+          <button class="btn btn-green btn-xl" type="button" id="download-zip-btn">ZIP 바로 다운로드</button>
+          <button class="btn btn-ghost" type="button" id="generate-btn">지정 폴더에 저장</button>
         </section>
 
         <section class="summary-card summary-card-compact">
@@ -227,6 +228,10 @@
           </label>
         </details>
       </div>
+      <label class="vocabulary-limit-label include-pasted-label" hidden>
+        <input class="include-pasted-input" type="checkbox">
+        붙여넣은 단어도 함께 출제
+      </label>
       <div class="class-validation" hidden></div>
       <div class="class-editor-grid">
         <label class="field-block class-editor-pane paste-pane">
@@ -253,6 +258,6 @@
   <script src="./vendor/jspdf.umd.min.js"></script>
   <script src="./firebase-config.js"></script>
   <script src="./vocabulary.js?v=voca-code-1"></script>
-  <script src="./app.js?v=mixed-direction-1"></script>
+  <script src="./app.js?v=zip-download-1"></script>
 </body>
 </html>

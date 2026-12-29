@@ -90,6 +90,31 @@ test('O01 output progress identifies the class, session and successfully saved P
   assert.match(statuses.at(-1),/생성 완료/);
 });
 
+test('ZIP download packages both PDFs and backup JSON without any folder operations', async () => {
+  const { run } = generationApp();
+  run(`
+    checkPdfLibraries=()=>true;
+    globalThis.folderCalls=0;
+    const unexpected=()=>{folderCalls++;throw new Error('Unexpected folder operation')};
+    ensureWritableSaveRootHandle=resolveAvailableOutputFolderName=createGenerationTarget=unexpected;
+    writeGeneratedPdfFile=writeGeneratedTextFile=writeGeneratedZipFile=unexpected;
+    withOutputLock=updateOutputFolderPreview=unexpected;
+    downloadFile=(blob,name)=>{calls.download={name,type:blob.type,size:blob.size}};
+  `);
+  await run('handleGenerate({ downloadZip:true })');
+  assert.equal(run('folderCalls'), 0);
+  assert.equal(run('calls.download.name'), 'Teacher_2030-01-02.zip');
+  assert.equal(run('calls.download.type'), 'application/zip');
+  assert.deepEqual(Array.from(run('calls.zipEntries'), entry => entry.path), [
+    'Teacher_2030-01-02/Original/Original_1차.pdf',
+    'Teacher_2030-01-02/Original/Original_1차_답지.pdf',
+    'Teacher_2030-01-02/WORD_LAB_단어복원.json',
+  ]);
+  assert.equal(JSON.parse(run('calls.zipEntries[2].data')).presets['mon-wed'].classes[0].className, 'Original');
+  assert.match(run('calls.statuses.at(-1).text'), /ZIP 다운로드 시작/);
+  assert.equal(run('state.isGenerating'), false);
+});
+
 test('F01 rejects unrelated/malformed snapshots before replacing any state', async () => {
   const { run, context } = app();
   const invalid = [null, [], {}, { ...snapshot(), appName:'Other' }, { ...snapshot(), version:2 }];
@@ -307,7 +332,7 @@ test('F01 the actual delete handler preserves cancelled input and captures a rec
   const { run, context, ids } = app();
   const cards=[];
   ids.get('class-card-template').content={cloneNode(){
-    const fields=Object.fromEntries(['.class-name-input','.paste-area','.class-title','.remove-class-btn','.class-validation','.vocabulary-level','.vocabulary-picker','.vocabulary-days','.vocabulary-count','.vocabulary-limit','.paste-pane','.class-editor-grid'].map(key=>[key,element()]));
+    const fields=Object.fromEntries(['.class-name-input','.paste-area','.class-title','.remove-class-btn','.class-validation','.vocabulary-level','.vocabulary-picker','.vocabulary-days','.vocabulary-count','.vocabulary-limit','.include-pasted-input','.include-pasted-label','.paste-pane','.class-editor-grid'].map(key=>[key,element()]));
     const card={...element(),fields,querySelector:selector=>fields[selector],querySelectorAll:()=>[],remove(){cards.splice(cards.indexOf(card),1)}};
     return {card,querySelector:()=>card};
   }};

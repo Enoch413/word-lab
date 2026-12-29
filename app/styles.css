@@ -871,7 +871,8 @@ button{
   font-size:.85rem;
 }
 
-.paste-pane[hidden]{
+.paste-pane[hidden],
+.include-pasted-label[hidden]{
   display:none;
 }
 
@@ -952,7 +953,9 @@ button{
 }
 
 .action-card-sidebar{
-  display:block;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:8px;
   padding:18px;
 }
 
