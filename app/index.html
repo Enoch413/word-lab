@@ -246,11 +246,14 @@
       <form id="workbook-delete-form">
         <p class="workbook-dialog-heading" id="workbook-delete-heading">보관함 시험 삭제</p>
         <p id="workbook-delete-class"></p>
+        <div class="workbook-toolbar">
+          <button type="button" class="btn btn-ghost" id="workbook-delete-select-all">전체 선택</button>
+        </div>
         <div id="workbook-delete-list" class="workbook-delete-list"></div>
-        <p class="field-help">삭제한 시험과 해당 시험의 출력·채점 기록은 복구할 수 없습니다.</p>
+        <p class="field-help">삭제한 학생 시험과 해당 시험의 출력·채점 기록은 복구할 수 없습니다.</p>
         <p id="workbook-delete-status" role="status"></p>
         <div class="workbook-toolbar">
-          <button type="submit" class="btn btn-danger" id="workbook-delete-confirm">선택 시험 삭제</button>
+          <button type="submit" class="btn btn-danger" id="workbook-delete-confirm">선택 항목 삭제</button>
           <button type="button" class="btn btn-ghost" id="workbook-delete-close">닫기</button>
         </div>
       </form>
@@ -369,6 +372,6 @@
   <script src="./firebase-config.js"></script>
   <script src="./vocabulary.js?v=voca-code-1"></script>
   <script src="./app.js?v=student-ranges-1"></script>
-  <script src="./workbook.js?v=workbook-print-4"></script>
+  <script src="./workbook.js?v=workbook-print-5"></script>
 </body>
 </html>

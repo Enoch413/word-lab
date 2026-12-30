@@ -361,6 +361,62 @@ function createWorkbookStore(api, user, profile) {
         transaction.delete(examRef);
       });
     },
+    async removeStudentsFromExam(exam, studentIds) {
+      const removeSet = new Set((studentIds || []).filter((id) => typeof id === "string" && id));
+      if (!removeSet.size) return;
+      const examRef = doc(WORD_LAB_EXAMS, exam.id);
+      const snapshot = await api.getDocFromServer(examRef);
+      const current = snapshot.data();
+      if (!current) return;
+      const remaining = (current.students || []).filter((student) => !removeSet.has(student.id));
+      if (!remaining.length) {
+        await this.deleteExam(exam);
+        return;
+      }
+      if (remaining.length === (current.students || []).length) return;
+      const scoreRows = (await rows(WORD_LAB_SCORES, [["examId", "==", exam.id], ["classId", "==", current.classId]]))
+        .filter((row) => removeSet.has(row.studentId));
+      const scoreRefs = scoreRows.map((row) => doc(WORD_LAB_SCORES, row.id));
+      for (let start = 0; start < scoreRefs.length; start += 400) {
+        const batchRefs = scoreRefs.slice(start, start + 400);
+        await api.runTransaction(root, async (transaction) => {
+          for (const ref of batchRefs) transaction.delete(ref);
+        });
+      }
+      let deleteWholeExam = false;
+      await api.runTransaction(root, async (transaction) => {
+        const latest = (await transaction.get(examRef)).data();
+        if (!latest) return;
+        const nextStudents = (latest.students || []).filter((student) => !removeSet.has(student.id));
+        if (!nextStudents.length) {
+          deleteWholeExam = true;
+          return;
+        }
+        if (nextStudents.length === (latest.students || []).length) return;
+        const nextStudentIds = nextStudents.map((student) => student.id);
+        const patch = {
+          students: nextStudents,
+          studentIds: nextStudentIds,
+          ...staffStamp(),
+        };
+        if (latest.studentVersions && typeof latest.studentVersions === "object") {
+          const nextVersions = Object.fromEntries(
+            Object.entries(latest.studentVersions).filter(([uid]) => !removeSet.has(uid))
+          );
+          patch.studentVersions = nextVersions;
+          if (latest.scopeLabels && typeof latest.scopeLabels === "object") {
+            const keepLabels = new Set([latest.baseVersionId, latest.versionId, ...Object.values(nextVersions)].filter(Boolean));
+            patch.scopeLabels = Object.fromEntries(
+              Object.entries(latest.scopeLabels).filter(([versionId]) => keepLabels.has(versionId))
+            );
+          }
+        }
+        transaction.update(examRef, patch);
+      });
+      if (deleteWholeExam) {
+        await this.deleteExam(exam);
+      }
+    },
   };
 }
 
@@ -949,6 +1005,7 @@ function initializeWorkbook() {
               ${button("print-one", "1차 인쇄", 'data-round="first"')}
               ${button("download-one", "1차 PDF", 'data-round="first"')}
               ${button("key-one", "1차 답지 PDF", 'data-round="first"')}
+              ${store.canPublish ? button("delete-one", "이 시험 삭제") : ""}
             </div>
             ${retests.map((attempt) => `<div class="workbook-toolbar">
               ${button("print-one", `${attemptNumber(attempt)}차 인쇄`, `data-round="${attempt}"`)}
@@ -986,11 +1043,21 @@ function initializeWorkbook() {
     const focusClassKey = activeClass?.dataset.printClass;
     list.innerHTML = (printing ? classGroups().map((teacher) => `<section class="workbook-teacher">
       <h3>${e(teacher.name)}</h3>
-      ${Array.from(teacher.classes.values(), (group) => `<details class="workbook-exam" data-print-class="${e(group.key)}" ${expandedClasses.has(group.key) ? "open" : ""}>
+      ${Array.from(teacher.classes.values(), (group) => {
+        const classRetestCount = group.exams.reduce(
+          (count, exam) => count + exam.students.filter((student) => nextWorkbookRetest(recordFor(exam, student))).length,
+          0
+        );
+        return `<details class="workbook-exam" data-print-class="${e(group.key)}" ${expandedClasses.has(group.key) ? "open" : ""}>
         <summary><strong>${e(group.name)}</strong> <span>${new Set(group.exams.flatMap((exam) => exam.students.map((student) => student.id))).size}명</span></summary>
-        ${store.canPublish ? `<div class="workbook-toolbar">${button("revise-class", "범위 수정")}${button("delete-class", "시험 삭제")}</div>` : ""}
+        <div class="workbook-toolbar">
+          ${button("print-class-first", "이 반 1차 전체 인쇄")}
+          ${button("print-class-retest", `이 반 재시험 전체 인쇄 (${classRetestCount}명)`, classRetestCount ? "" : "disabled")}
+          ${store.canPublish ? `${button("revise-class", "범위 수정")}${button("delete-class", "시험 삭제")}` : ""}
+        </div>
         ${renderPrintGroup(group)}
-      </details>`).join("")}
+      </details>`;
+      }).join("")}
     </section>`).join("") : visibleExams().map((exam) => `<details class="workbook-exam" data-exam="${e(exam.id)}" open>
       <summary><strong>${e(exam.className)} · ${e(compactWorkbookScopeLabel(exam.title))}</strong><span>${exam.students.length}명 · ${exam.questionCount}문항</span></summary>
       ${renderGradeExam(exam)}
@@ -1319,21 +1386,22 @@ function initializeWorkbook() {
   rangeEditor.addEventListener("close", () => { rangeRows = []; get("range-students").replaceChildren(); });
 
   function openDeleteDialog(group) {
-    deleteCandidates = group.exams.map((exam) => {
+    deleteCandidates = group.exams.flatMap((exam) => exam.students.map((student) => {
       const gradedCount = scores.filter((record) =>
-        record.examId === exam.id && WORKBOOK_ATTEMPTS.some((attempt) => Boolean(record[attempt]))
+        record.examId === exam.id && record.studentId === student.id && WORKBOOK_ATTEMPTS.some((attempt) => Boolean(record[attempt]))
       ).length;
-      const scopes = Array.from(new Set(exam.students.map((student) => workbookStudentScope(exam, student.id)).filter(Boolean)));
-      return { exam, gradedCount, scopeText: scopes.join(" / ") || compactWorkbookScopeLabel(exam.scopeLabel || exam.title) };
-    });
+      const scopeText = workbookStudentScope(exam, student.id) || compactWorkbookScopeLabel(exam.scopeLabel || exam.title);
+      return { exam, student, gradedCount, scopeText };
+    })).sort((a, b) => a.student.name.localeCompare(b.student.name, "ko") || a.scopeText.localeCompare(b.scopeText, "ko"));
     deleteForm.reset();
-    get("delete-class").textContent = `${group.name} · ${date.value}`;
+    get("delete-class").textContent = `${group.name} · ${date.value} (삭제할 학생 시험을 선택해 주세요)`;
     get("delete-status").textContent = "";
-    get("delete-list").innerHTML = deleteCandidates.map(({ exam, gradedCount, scopeText }, index) => `
-      <label class="workbook-delete-item" data-delete-exam="${e(exam.id)}">
-        <input type="checkbox" name="delete-exam" value="${index}" checked>
+    get("delete-select-all").textContent = "전체 선택";
+    get("delete-list").innerHTML = deleteCandidates.map(({ exam, student, gradedCount, scopeText }, index) => `
+      <label class="workbook-delete-item" data-delete-exam="${e(exam.id)}" data-delete-student="${e(student.id)}">
+        <input type="checkbox" name="delete-entry" value="${index}">
         <div class="workbook-delete-meta">
-          <strong>${e(exam.students.map((student) => student.name).join(", "))} (${exam.students.length}명)</strong>
+          <strong>${e(student.name)}</strong>
           <span>${e(scopeText)} · ${exam.questionCount}문항</span>
           ${gradedCount ? `<strong class="workbook-delete-warning">채점 기록 ${gradedCount}건 포함 (삭제 시 점수 이력도 삭제됨)</strong>` : ""}
         </div>
@@ -1341,40 +1409,51 @@ function initializeWorkbook() {
     deleteDialog.showModal();
   }
 
+  get("delete-select-all").onclick = () => {
+    const boxes = Array.from(deleteForm.querySelectorAll('[name="delete-entry"]'));
+    const next = !boxes.every((box) => box.checked);
+    boxes.forEach((box) => { box.checked = next; });
+    get("delete-select-all").textContent = next ? "선택 해제" : "전체 선택";
+  };
   get("delete-close").onclick = () => { if (!busy) deleteDialog.close(); };
   deleteDialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
   deleteDialog.addEventListener("close", () => { deleteCandidates = []; get("delete-list").replaceChildren(); });
   deleteForm.onsubmit = (event) => {
     event.preventDefault();
-    const indices = new FormData(deleteForm).getAll("delete-exam").map(Number);
+    const indices = new FormData(deleteForm).getAll("delete-entry").map(Number);
     const selected = indices.map((index) => deleteCandidates[index]).filter(Boolean);
     if (!selected.length) {
-      get("delete-status").textContent = "삭제할 시험을 하나 이상 선택해 주세요.";
+      get("delete-status").textContent = "삭제할 학생 시험을 하나 이상 선택해 주세요.";
       return;
     }
     const totalGraded = selected.reduce((sum, item) => sum + item.gradedCount, 0);
-    if (totalGraded && !window.confirm(`선택한 시험에 채점 기록 ${totalGraded}건이 있습니다. 삭제하면 점수 이력도 함께 지워집니다. 계속 삭제할까요?`)) {
+    if (totalGraded && !window.confirm(`선택한 학생 시험에 채점 기록 ${totalGraded}건이 있습니다. 삭제하면 점수 이력도 함께 지워집니다. 계속 삭제할까요?`)) {
       return;
+    }
+    const byExam = new Map();
+    for (const item of selected) {
+      if (!byExam.has(item.exam.id)) byExam.set(item.exam.id, { exam: item.exam, studentIds: [] });
+      byExam.get(item.exam.id).studentIds.push(item.student.id);
     }
     void run(async () => {
       assertSession();
-      let deleted = 0;
+      let deletedCount = 0;
       try {
-        for (const { exam } of selected) {
+        for (const { exam, studentIds } of byExam.values()) {
           assertSession();
-          await store.deleteExam(exam);
-          deleted++;
+          await store.removeStudentsFromExam(exam, studentIds);
+          deletedCount += studentIds.length;
         }
       } catch (error) {
-        if (!deleted) throw error;
+        if (!deletedCount) throw error;
         deleteDialog.close();
         await loadDay();
-        publishStatus(`시험 ${deleted}개를 삭제했습니다. 남은 시험은 다시 시도해 주세요.`);
+        publishStatus(`학생 시험 ${deletedCount}건을 삭제했습니다. 남은 항목은 다시 시도해 주세요.`);
         return;
       }
       deleteDialog.close();
       await loadDay();
-      publishStatus(`보관함에서 시험 ${deleted}개를 삭제했습니다.`);
+      publishStatus(`보관함에서 학생 시험 ${deletedCount}건을 삭제했습니다.`);
     }, "보관함 시험을 삭제하는 중", get("delete-status"));
   };
   rangeForm.onsubmit = (event) => {
@@ -1531,22 +1610,25 @@ function initializeWorkbook() {
   };
   const job = (exam, revision, attempt, students, extra) => ({ exam, revision, attempt, students, ...extra });
 
+  const buildBatchPrintJobs = (targetExams, retestOnly) => targetExams.flatMap((exam) => {
+    const batches = new Map();
+    for (const student of exam.students) {
+      const attempt = retestOnly ? nextWorkbookRetest(recordFor(exam, student)) : "first";
+      if (!attempt) continue;
+      const revision = activeWorkbookRevision(exam, student.id);
+      const key = `${revision}:${attempt}`;
+      if (!batches.has(key)) batches.set(key, job(exam, revision, attempt, []));
+      batches.get(key).students.push(student);
+    }
+    return [...batches.values()];
+  });
+
   get("daily").onclick = (event) => {
     const action = event.target.closest("button")?.dataset.action;
     if (!action) return;
-    const jobs = exams.flatMap((exam) => {
-      const batches = new Map();
-      for (const student of exam.students) {
-        const attempt = action === "daily-retest" ? nextWorkbookRetest(recordFor(exam, student)) : "first";
-        if (!attempt) continue;
-        const revision = activeWorkbookRevision(exam, student.id);
-        const key = `${revision}:${attempt}`;
-        if (!batches.has(key)) batches.set(key, job(exam, revision, attempt, []));
-        batches.get(key).students.push(student);
-      }
-      return [...batches.values()];
-    });
-    startOutput(jobs, `${date.value} ${action === "daily-retest" ? "재시험" : "1차"} 단어 시험`, true);
+    const retestOnly = action === "daily-retest";
+    const jobs = buildBatchPrintJobs(exams, retestOnly);
+    startOutput(jobs, `${date.value} ${retestOnly ? "재시험" : "1차"} 단어 시험`, true);
   };
   get("history-close").onclick = () => history.close();
   list.addEventListener("toggle", (event) => {
@@ -1569,6 +1651,15 @@ function initializeWorkbook() {
     const trigger = event.target.closest("button");
     const action = trigger?.dataset.action;
     if (!action || busy) return;
+    if (action === "print-class-first" || action === "print-class-retest") {
+      const key = trigger.closest("[data-print-class]").dataset.printClass;
+      const group = classGroups().flatMap((teacher) => [...teacher.classes.values()]).find((entry) => entry.key === key);
+      if (!group) return;
+      const retestOnly = action === "print-class-retest";
+      const jobs = buildBatchPrintJobs(group.exams, retestOnly);
+      startOutput(jobs, `${date.value} ${group.name} ${retestOnly ? "재시험" : "1차"} 단어 시험`, true);
+      return;
+    }
     if (action === "revise-class") {
       const key = trigger.closest("[data-print-class]").dataset.printClass;
       const group = classGroups().flatMap((teacher) => [...teacher.classes.values()]).find((entry) => entry.key === key);
@@ -1587,6 +1678,21 @@ function initializeWorkbook() {
     const examCard = trigger.closest("[data-exam]");
     const exam = exams.find((item) => item.id === examCard.dataset.exam);
     const student = exam.students.find((item) => item.id === trigger.closest("[data-student]").dataset.student);
+    if (action === "delete-one") {
+      const scopeText = workbookStudentScope(exam, student.id) || compactWorkbookScopeLabel(exam.scopeLabel || exam.title);
+      const gradedCount = scores.filter((record) =>
+        record.examId === exam.id && record.studentId === student.id && WORKBOOK_ATTEMPTS.some((attempt) => Boolean(record[attempt]))
+      ).length;
+      const warning = gradedCount ? `\n(채점 기록 ${gradedCount}건도 함께 삭제됩니다.)` : "";
+      if (!window.confirm(`${student.name} 학생의 "${scopeText}" 시험을 보관함에서 삭제할까요?${warning}`)) return;
+      void run(async () => {
+        assertSession();
+        await store.removeStudentsFromExam(exam, [student.id]);
+        await loadDay();
+        publishStatus(`${student.name} 학생의 시험을 보관함에서 삭제했습니다.`);
+      }, "학생 시험을 삭제하는 중");
+      return;
+    }
     if (action === "grade") {
       const cell = trigger.closest("[data-attempt]");
       const attempt = cell.dataset.attempt;
