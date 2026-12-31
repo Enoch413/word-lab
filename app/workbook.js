@@ -6,6 +6,10 @@ const WORKBOOK_PASS_PERCENT = 90;
 const WORKBOOK_ATTEMPTS = ["first", "second", "third", "fourth", "fifth"];
 const attemptNumber = (attempt) => WORKBOOK_ATTEMPTS.indexOf(attempt) + 1;
 
+function needsDuplexBlankPage(pageCount, completed, totalCopies) {
+  return totalCopies > 1 && completed < totalCopies && pageCount % 2 === 1;
+}
+
 function activeWorkbookRevision(exam, studentId) {
   return Number(exam.studentVersions?.[studentId] || exam.baseVersionId || exam.revision);
 }
@@ -1531,6 +1535,7 @@ function initializeWorkbook() {
         for (const student of job.students) {
           assertSession();
           publishStatus(`PDF 생성 중 · ${completed}/${copies}부 완료`);
+          const pagesBefore = hasPage ? pdf.getNumberOfPages() : 0;
           await appendPrintablePages(pdf, buildPrintablePages({
             className: job.exam.className, sessionNumber: attemptNumber(job.attempt),
             items, quizMode: job.study ? "word-to-meaning" : job.exam.quizMode,
@@ -1539,8 +1544,12 @@ function initializeWorkbook() {
             editionLabel: `버전 ${job.revision}`,
             answerKey: Boolean(job.key || job.study), studyList: job.study, studentName: student.name,
           }), hasPage);
+          const addedPages = pdf.getNumberOfPages() - pagesBefore;
           hasPage = true;
           completed++;
+          if (needsDuplexBlankPage(addedPages, completed, copies)) {
+            pdf.addPage("a4", "portrait");
+          }
         }
       }
       assertSession();

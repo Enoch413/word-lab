@@ -103,11 +103,25 @@ let browser;
   await page.locator('[data-print-class] > summary').click();
   assert.match(await student('테스트 민지').innerText(),/Lv.01 DAY 01/);
   assert.match(await student('테스트 민지').innerText(),/출력 기록 없음/);
+  await page.evaluate(() => {
+    window.lastPrintedPdfPages = [];
+    const OriginalJsPdf = window.jspdf.jsPDF;
+    window.jspdf.jsPDF = function (...args) {
+      const instance = new OriginalJsPdf(...args);
+      const originalOutput = instance.output.bind(instance);
+      instance.output = (...outArgs) => {
+        window.lastPrintedPdfPages.push(instance.getNumberOfPages());
+        return originalOutput(...outArgs);
+      };
+      return instance;
+    };
+  });
   await student('테스트 민지').getByText('학생별 자료',{exact:true}).click();
   const [preview]=await Promise.all([page.waitForEvent('popup'),student('테스트 민지').getByRole('button',{name:'1차 인쇄',exact:true}).click()]);
   await page.getByText('PDF 준비 완료',{exact:true}).waitFor();
   await preview.waitForURL(url=>url.protocol==='blob:');
   await preview.close();
+  assert.equal(await page.evaluate(() => window.lastPrintedPdfPages.at(-1)), 1);
   await student('테스트 민지').getByText('출력 요청',{exact:false}).waitFor();
   await gradeTab.click();
   const second=student('테스트 민지').locator('[data-attempt="second"]');
@@ -237,6 +251,7 @@ let browser;
   await page.getByText('PDF 준비 완료',{exact:true}).waitFor();
   await classPrint.waitForURL(url=>url.protocol==='blob:');
   await classPrint.close();
+  assert.equal(await page.evaluate(() => window.lastPrintedPdfPages.at(-1)), 9);
   await page.getByRole('row').filter({hasText:'묶음 학생 5'}).getByText('출력 요청',{exact:false}).waitFor();
   page.once('dialog', dialog => dialog.accept());
   const thirdRowForDelete = page.getByRole('row').filter({hasText:'묶음 학생 3'});

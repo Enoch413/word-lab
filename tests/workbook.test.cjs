@@ -89,3 +89,12 @@ test('compact workbook scope formatting collapses consecutive days per level and
     [[1,1],[1,2],[1,3],[1,5],[2,4],[2,5]]
   );
 });
+
+test('batch duplex printing pads odd-page student sheets with a blank page except for single copies and the last student', () => {
+  const run = workbook();
+  assert.equal(run('needsDuplexBlankPage(1, 1, 1)'), false);
+  assert.equal(run('needsDuplexBlankPage(1, 1, 3)'), true);
+  assert.equal(run('needsDuplexBlankPage(2, 1, 3)'), false);
+  assert.equal(run('needsDuplexBlankPage(3, 2, 3)'), true);
+  assert.equal(run('needsDuplexBlankPage(1, 3, 3)'), false);
+});
